@@ -138,3 +138,15 @@ class GraphModelTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_build_skips_unreadable_board(tmp_path, monkeypatch):
+    import sqlite3
+    from dashboard import graph_model as gm
+
+    def boom(*a, **k):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(gm, "read_board", boom)
+    b = gm.Board(slug="x", name="x", db=tmp_path / "x.db")
+    assert gm.build([b], root=tmp_path)["boards"] == []
