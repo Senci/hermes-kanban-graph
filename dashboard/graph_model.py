@@ -23,6 +23,7 @@ class Board:
     slug: str
     name: str
     db: Path
+    gateway: str = ""
 
 
 def ro_connect(db: Path) -> sqlite3.Connection:

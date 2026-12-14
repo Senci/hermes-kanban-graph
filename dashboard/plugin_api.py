@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import logging
+import os
 import sqlite3
 import sys
 import time
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -45,6 +49,34 @@ EVENTS_PER_FRAME = 200
 # Idle sockets get a ping this often so the page can tell "quiet board" from "dead socket".
 KEEPALIVE_SECONDS = 15
 
+# Peer gateways whose boards are folded into /boards and /graph, tagged with their gateway.
+# JSON map name -> {base_url, api_key?}; e.g. KANBAN_GRAPH_PEERS='{"dev":{"base_url":"http://dev:8651","api_key":"..."}}'.
+PEERS: dict[str, dict] = json.loads(os.environ.get("KANBAN_GRAPH_PEERS", "{}") or "{}")
+
+
+def _peer_get(name: str, path: str):
+    cfg = PEERS.get(name) or {}
+    base = (cfg.get("base_url") or "").rstrip("/")
+    if not base:
+        return None
+    req = urllib.request.Request(base + path)
+    if cfg.get("api_key"):
+        req.add_header("Authorization", "Bearer " + cfg["api_key"])
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.loads(r.read())
+    except Exception:
+        return None
+
+
+def _peer_boards() -> list[dict]:
+    out = []
+    for name in PEERS:
+        data = _peer_get(name, "/api/plugins/kanban-graph/boards")
+        for row in (data or {}).get("boards", []):
+            out.append({**row, "gateway": name})
+    return out
+
 
 def _boards(include_archived_boards: bool = False) -> list:
     out = []
@@ -67,7 +99,8 @@ def list_boards(include_archived_boards: bool = Query(False)):
             cursor = gm.latest_event_id(b.db)
         except sqlite3.Error:
             cursor = 0
-        rows.append({"slug": b.slug, "name": b.name, "cursor": cursor})
+        rows.append({"slug": b.slug, "name": b.name, "cursor": cursor, "gateway": ""})
+    rows.extend(_peer_boards())
     return {"boards": rows}
 
 
@@ -89,6 +122,16 @@ def get_graph(
     graph = gm.build(known, root=get_default_hermes_root(), include_archived=include_archived,
                      hide=_split(hide), focus=_split(focus))
     graph["cursors"] = {b.slug: gm.latest_event_id(b.db) for b in known}
+    qs = urllib.parse.urlencode({"board": wanted or [], "focus": _split(focus), "hide": _split(hide)}, doseq=True)
+    for name in PEERS:
+        data = _peer_get(name, "/api/plugins/kanban-graph/graph" + (("?" + qs) if qs else ""))
+        if not data:
+            continue
+        graph["boards"] += [b for b in data.get("boards", [])]
+        graph["tasks"] += data.get("tasks", [])
+        graph["links"] += data.get("links", [])
+        for slug, cur in (data.get("cursors") or {}).items():
+            graph["cursors"][slug] = cur
     return graph
 
 
