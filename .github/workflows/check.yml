@@ -25,7 +25,7 @@ jobs:
       - name: Layout tests (node, no dependencies)
         run: node tests/layout.test.mjs
       - name: Card rule tests (node, no dependencies)
-        run: node tests/card.test.mjs
+        run: node --test tests/card.test.mjs tests/desktop-cards.test.mjs
       - name: Focused route and hash fencing tests
         run: node --test tests/route.test.mjs
       - name: Desktop half parses

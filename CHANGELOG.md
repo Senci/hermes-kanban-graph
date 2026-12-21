@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Assignee and status lanes line up task groups by dependency stage.
+- Condensed cards and individually configurable task indicators in Card view.
+- A GitHub Pages user guide with an aligned light/dark graph comparison and annotated feature sections.
+
+### Changed
+
+- Desktop cards size to the title, subtitle, and enabled indicators instead of taking up a fixed width.
 - Desktop refresh now uses buffered REST polling instead of the `/events` WebSocket, allowing the v1 plugin host to serve graph reads.
 
 ## [0.2.5] - 2026-11-09

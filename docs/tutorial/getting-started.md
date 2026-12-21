@@ -1,7 +1,7 @@
 # Getting started
 
 This takes you to a selected task with its lineage on screen, in about five minutes. You need
-Hermes Agent 0.21.5 or newer with Hermes Desktop.
+Hermes Agent and Hermes Desktop 1.0.8 or newer.
 
 ## 1. Install and switch on
 

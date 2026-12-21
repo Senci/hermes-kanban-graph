@@ -16,6 +16,7 @@ can agree on the approach.
 | `skills/board-graph/` | Agent skill shipped with the plugin |
 | `tests/` | Python and Node tests, anonymised fixtures |
 | `tools/` | Fixture anonymiser and demo-board generator |
+| `tools/preview/` | Development-only browser harness for rendering the Desktop bundle with synthetic tasks |
 
 ## Dev loop
 
@@ -50,6 +51,23 @@ Demo data without touching your boards:
 python3 tools/demo_home.py /tmp/kg-demo
 HERMES_HOME=/tmp/kg-demo python3 snapshot/kanban_graph.py
 ```
+
+Rebuild the images for the user guide with an installed Chromium:
+
+```sh
+sh scripts/rebuild.sh
+npm ci --prefix tools/preview --ignore-scripts
+npm run --prefix tools/preview capture
+```
+
+Set `CHROMIUM` if the executable is not `/usr/bin/chromium`. Set `KG_SHOTS_DIR` for a scratch output
+instead of `docs/assets/`, or `KG_PREVIEW_HTML` to save a standalone graph preview. The harness
+uses the real bundle, a Desktop SDK stand-in, and synthetic tasks. It does not open your Hermes
+home, load real boards, or verify a native Desktop install. The preview dependencies are not needed at runtime.
+
+GitHub Pages publishes `docs/index.html` and the three demo PNGs after a push to `main`. In the
+repository's **Settings → Pages**, set **Source** to **GitHub Actions** once. The Pages workflow
+stages only those four files; other repository contents and local preview dependencies are not public site assets.
 
 ## Rules
 

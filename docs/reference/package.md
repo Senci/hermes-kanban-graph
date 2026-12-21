@@ -35,7 +35,7 @@ validate` confirms the plugin registers none. The only registration is the skill
 
 | Field | Value |
 |---|---|
-| `requires_hermes` | `>=0.21.5` |
+| `requires_hermes` | `>=1.0.8` |
 | `provides_tools`, `provides_hooks`, `requires_env` | `[]` |
 
 ## Where things land after install

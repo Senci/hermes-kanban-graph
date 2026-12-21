@@ -13,7 +13,7 @@ stores per profile.
 | `task` | `<board-slug>/<task-id>` | Selects the task and opens its panel. Unknown keys are dropped. |
 | `mode` | `running` (default), `open`, `all` | Which tasks load: running tasks plus lineage, everything not done, everything |
 | `board` | a board slug, or `all` | Limits the view to one board |
-| `arrange` | `flow` (default), `down`, `status`, `grid` | Layout: left to right, top down, columns by status, compact grid |
+| `arrange` | `flow` (default), `down`, `status`, `grid`, `lanes-assignee`, `lanes-status` | Layout: left to right, top down, columns by status, compact grid, or dependency-aligned lanes by assignee or status |
 
 Rules:
 

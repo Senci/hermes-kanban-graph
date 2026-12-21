@@ -1,15 +1,17 @@
 # Kanban Graph for Hermes
 
-![Kanban Graph](docs/assets/cover.png)
-
 A live, read-only dependency graph of your [Hermes](https://github.com/NousResearch/hermes-agent)
 kanban boards, inside Hermes Desktop.
+
+![One dependency graph, with light and dark themes split diagonally](docs/assets/overview.png)
 
 ## What it does
 
 - Shows every board as a band, every task as a card, every dependency as an arrow.
 - Click a task to light up what it waits on and what waits on it. A side panel shows its runs, last
   failure and the running worker's latest tool calls.
+- Fit cards to their content, switch to a single-line Condensed view, and arrange the graph into
+  lanes grouped by assignee or status without losing the order of dependencies.
 - Stays live and read-only: it never writes to a board.
 
 ```mermaid
@@ -23,7 +25,7 @@ flowchart LR
 
 ## Install and enable
 
-You need Hermes Agent 0.21.5 or newer and Hermes Desktop. No API keys, no other dependencies.
+You need Hermes Agent and Hermes Desktop 1.0.8 or newer. No API keys or extra runtime dependencies.
 
 1. Install the plugin and enable its backend half:
 
@@ -61,9 +63,10 @@ The next steps are in the [tutorial](docs/tutorial/getting-started.md). To write
 HTML file for CI (continuous integration) or sharing, see
 [Render a static snapshot](docs/how-to/snapshot.md).
 
-![The graph page with demo data, open work only (rendered from the plugin's desktop code; host styling approximated)](docs/assets/overview.png)
+![Atlas demo release in assignee lanes, with dependency stage running left to right](docs/assets/lanes.png)
 
-The image above is rendered from the plugin's desktop code with demo data. The host's own styling differs, so the live page in Hermes Desktop will look somewhat different.
+The images are rendered from the plugin's Desktop bundle with synthetic tasks. The Desktop chrome
+is approximated; it follows your actual theme in the app.
 
 ## Settings
 
@@ -73,12 +76,17 @@ The plugin has no configuration keys. The toolbar controls are remembered on thi
 |---|---|---|---|
 | Mode | toolbar | **Running + lineage** | Which tasks show: running ones with their lineage, open ones, or all. |
 | Board | toolbar, **Board** | **All boards** | Show one board or all of them. |
-| Arrange | toolbar, **Arrange** | **Flow, left to right** | Layout: flow left to right, flow top down, columns by status, compact grid. |
-| Density | toolbar, **Card view** | **Comfortable** | Comfortable shows the title and a subtitle line. Compact shows the title only. |
+| Arrange | toolbar, **Arrange** | **Flow, left to right** | Left-to-right or top-down flow, status columns, compact grid, or dependency-aligned lanes by assignee or status. |
+| Density | toolbar, **Card view** | **Comfortable** | Comfortable shows the title and subtitle; Compact keeps the wrapped title without the subtitle; Condensed uses a shorter, single-line card. |
 | Subtitle fields | toolbar, **Card view** | **Id, assignee, model** | Which of the three the subtitle line shows. A running card shows its run time and, if on, its assignee. |
 | Stripe color | toolbar, **Card view** | **Status** | What the stripe on the left of a card shows: status, priority (red, amber, blue, graded against the highest priority in view) or assignee (one fixed tone per name). The status icon stays on the card either way. |
+| Indicators | toolbar, **Card view** | **All on** | Show or hide priority, blockers, failed runs, and stale heartbeat icons. The status glyph remains visible. Hover over an icon for the details. |
 
-A running card also shows **stale 7m** with a clock icon once its worker has sent no heartbeat for more than 5 minutes (workers beat about once a minute; the dispatcher reclaims a run after 15 minutes). The count is in whole minutes. There is no setting for the 5 minutes.
+![Condensed cards with the Card view settings open: density, stripe and indicator controls](docs/assets/card-view.png)
+
+A running card shows a stale heartbeat icon once its worker has sent no heartbeat for more than
+5 minutes. Its tooltip reports how long the worker has been silent. The worker's exact heartbeat
+is also in the task inspector.
 
 The pause button stops automatic refreshes and the run-time clock. Changing mode or board still loads that view. Resuming fetches the graph once, and the pause is not remembered between visits.
 
@@ -97,6 +105,7 @@ The reset button (**Reset toolbar to defaults**) at the right end of the toolbar
 ## More
 
 - [Reference](docs/reference/README.md): deep-link parameters, REST routes, snapshot flags
+- [User guide](https://senci.github.io/hermes-kanban-graph/): illustrated walkthrough, settings, and troubleshooting
 - [How-to guides](docs/how-to/README.md)
 - [How it is built](docs/explanation/architecture.md)
 - [Development](CONTRIBUTING.md)
