@@ -13,14 +13,14 @@ export function graphPath(mode, board) {
   return s ? `/graph?${s}` : '/graph'
 }
 
-// Data is per backend: a gateway or profile switch must neither reuse nor show another backend's
-// graph, so connection and profile are in the key and placeholder data crosses only a same-backend change.
+// Keep cache, placeholder data and in-flight reads within one visit to a focused backend.
 function options(scope, kind, path, tail = []) {
   return {
     queryKey: [ID, kind, ...scopeKey(scope), ...tail],
     queryFn: () => requestInScope(scope, readBackendScope, () => {
       if (!api) throw new Error('kanban-graph not loaded')
-      return api.rest(path)
+      // SDK v1 coalesces in-flight GETs by owner and URL, independent of the query key.
+      return api.rest(`${path}${path.includes('?') ? '&' : '?'}__kg_scope=${scope.epoch}.${scope.focusRevision}`)
     }),
     retry: (count, error) => !(error instanceof RouteChanged) && count < 3
   }

@@ -21,6 +21,7 @@ import { KG_MODES } from './layout.js'
 import './layout-end.js'
 
 import { CSS } from './css.js'
+import { observeBackendFocus } from './kit/live.js'
 import { COLOR_BYS, DEFAULTS, DENSITIES, ID, PATH, SUBTITLE_FIELDS } from './model.js'
 import { GraphPage } from './page.js'
 import { route } from './route.js'
@@ -40,6 +41,7 @@ export default {
     $fields.set(Array.isArray(fields) ? SUBTITLE_FIELDS.map(f => f.id).filter(id => fields.includes(id)) : DEFAULTS.fields)
 
     const unmountStyle = mountStyle(ID, CSS)
+    const stopBackendFocus = observeBackendFocus()
     ctx.setInterval(() => {
       if ($paused.get()) return
       const now = Math.floor(Date.now() / 1000)
@@ -48,6 +50,7 @@ export default {
     }, 1000)
 
     ctx.onDispose(() => {
+      stopBackendFocus()
       unmountStyle()
       setApi(null)
     })

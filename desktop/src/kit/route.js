@@ -12,17 +12,18 @@
 // time so a copied link fully determines the view; an absent param falls back to the caller's
 // remembered preference.
 
-export function focusedScope(owner, epoch) {
+export function focusedScope(owner, epoch, focusRevision) {
   return owner?.connectionId && owner.profile
-    ? { connection: owner.connectionId, profile: owner.profile, epoch }
+    ? { connection: owner.connectionId, profile: owner.profile, epoch, focusRevision }
     : null
 }
 
-export const scopeKey = scope => [scope.connection, scope.profile, scope.epoch]
+export const scopeKey = scope => [scope.connection, scope.profile, scope.epoch, scope.focusRevision]
 
 export function isCurrentScope(captured, current) {
   return !!captured && !!current && captured.connection === current.connection &&
-    captured.profile === current.profile && captured.epoch === current.epoch
+    captured.profile === current.profile && captured.epoch === current.epoch &&
+    captured.focusRevision === current.focusRevision
 }
 
 export class RouteChanged extends Error {

@@ -463,58 +463,16 @@ var end = `
 `;
 var CSS = graphCss("kg", ANIM_MS, { bar, nodeText, panel, end });
 
-// desktop/src/page.js
-import { Button as Button3, EmptyState, ErrorState, host as host2, Loader, useValue as useValue5 } from "@hermes/plugin-sdk";
-import { createElement as h4, Fragment as Fragment2, useCallback as useCallback2, useEffect as useEffect2, useLayoutEffect, useMemo, useRef as useRef2, useState as useState2 } from "react";
-
-// desktop/src/kit/shell.js
-import { createElement as h } from "react";
-
-// desktop/src/kit/util.js
-import { useEffect, useState } from "react";
-var stopEvent = (e) => e.stopPropagation();
-function walk(k, map, acc) {
-  for (const n of map.get(k) || []) {
-    if (!acc.has(n)) {
-      acc.add(n);
-      walk(n, map, acc);
-    }
-  }
-  return acc;
-}
-function useDebounced(value, ms) {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(id);
-  }, [value, ms]);
-  return v;
-}
-
-// desktop/src/kit/shell.js
-function Shell({ prefix, pageRef, onKeyDown, children }) {
-  return h("div", { ref: pageRef, className: `${prefix}-page`, tabIndex: 0, onKeyDown }, ...[].concat(children));
-}
-function Stage({ prefix, stageRef, handlers, children }) {
-  return h("div", { ref: stageRef, className: `${prefix}-stage`, ...handlers }, children);
-}
-function Bar({ prefix, children }) {
-  return h("div", { className: `${prefix}-bar`, onPointerDown: stopEvent, onClick: stopEvent }, ...[].concat(children));
-}
-function FootBar({ prefix, footRef, children }) {
-  return h("div", { ref: footRef, className: `${prefix}-foot`, onPointerDown: stopEvent, onClick: stopEvent }, ...[].concat(children));
-}
-
 // desktop/src/kit/live.js
-import { gatewayActivationEpoch, host, useGatewayActivationEpoch, useQuery, useValue } from "@hermes/plugin-sdk";
+import { atom, gatewayActivationEpoch, host, useGatewayActivationEpoch, useQuery, useValue } from "@hermes/plugin-sdk";
 
 // desktop/src/kit/route.js
-function focusedScope(owner, epoch) {
-  return owner?.connectionId && owner.profile ? { connection: owner.connectionId, profile: owner.profile, epoch } : null;
+function focusedScope(owner, epoch, focusRevision) {
+  return owner?.connectionId && owner.profile ? { connection: owner.connectionId, profile: owner.profile, epoch, focusRevision } : null;
 }
-var scopeKey = (scope) => [scope.connection, scope.profile, scope.epoch];
+var scopeKey = (scope) => [scope.connection, scope.profile, scope.epoch, scope.focusRevision];
 function isCurrentScope(captured, current) {
-  return !!captured && !!current && captured.connection === current.connection && captured.profile === current.profile && captured.epoch === current.epoch;
+  return !!captured && !!current && captured.connection === current.connection && captured.profile === current.profile && captured.epoch === current.epoch && captured.focusRevision === current.focusRevision;
 }
 var RouteChanged = class extends Error {
   constructor() {
@@ -562,12 +520,73 @@ function createRoute(path, { select, params }) {
 
 // desktop/src/kit/live.js
 var POLL_MS = 15e3;
-var readBackendScope = () => focusedScope(host.state.focusedSessionOwner.get(), gatewayActivationEpoch());
+var $owner = host.state.focusedSessionOwner;
+var $focus = atom({ owner: null, revision: 0 });
+var sameOwner = (a, b) => a?.connectionId === b?.connectionId && a?.profile === b?.profile;
+function observeBackendFocus() {
+  const update = (next) => {
+    const owner = next?.connectionId && next.profile ? next : null;
+    const previous = $focus.get();
+    if (!sameOwner(owner, previous.owner)) $focus.set({ owner, revision: previous.revision + 1 });
+  };
+  const stop = $owner.subscribe(update);
+  return () => {
+    stop();
+    update(null);
+  };
+}
+function readBackendScope() {
+  const { owner, revision } = $focus.get();
+  return sameOwner(owner, $owner.get()) ? focusedScope(owner, gatewayActivationEpoch(), revision) : null;
+}
 function useBackend() {
-  return focusedScope(useValue(host.state.focusedSessionOwner), useGatewayActivationEpoch());
+  const { owner, revision } = useValue($focus);
+  return focusedScope(owner, useGatewayActivationEpoch(), revision);
 }
 function usePollingQuery({ paused = false, pollMs = POLL_MS, ...query }) {
   return useQuery({ ...query, refetchInterval: paused ? false : pollMs, ...paused ? { refetchOnWindowFocus: false, refetchOnReconnect: false } : {} });
+}
+
+// desktop/src/page.js
+import { Button as Button3, EmptyState, ErrorState, host as host2, Loader, useValue as useValue5 } from "@hermes/plugin-sdk";
+import { createElement as h4, Fragment as Fragment2, useCallback as useCallback2, useEffect as useEffect2, useLayoutEffect, useMemo, useRef as useRef2, useState as useState2 } from "react";
+
+// desktop/src/kit/shell.js
+import { createElement as h } from "react";
+
+// desktop/src/kit/util.js
+import { useEffect, useState } from "react";
+var stopEvent = (e) => e.stopPropagation();
+function walk(k, map, acc) {
+  for (const n of map.get(k) || []) {
+    if (!acc.has(n)) {
+      acc.add(n);
+      walk(n, map, acc);
+    }
+  }
+  return acc;
+}
+function useDebounced(value, ms) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(id);
+  }, [value, ms]);
+  return v;
+}
+
+// desktop/src/kit/shell.js
+function Shell({ prefix, pageRef, onKeyDown, children }) {
+  return h("div", { ref: pageRef, className: `${prefix}-page`, tabIndex: 0, onKeyDown }, ...[].concat(children));
+}
+function Stage({ prefix, stageRef, handlers, children }) {
+  return h("div", { ref: stageRef, className: `${prefix}-stage`, ...handlers }, children);
+}
+function Bar({ prefix, children }) {
+  return h("div", { className: `${prefix}-bar`, onPointerDown: stopEvent, onClick: stopEvent }, ...[].concat(children));
+}
+function FootBar({ prefix, footRef, children }) {
+  return h("div", { ref: footRef, className: `${prefix}-foot`, onPointerDown: stopEvent, onClick: stopEvent }, ...[].concat(children));
 }
 
 // desktop/src/kit/viewport.js
@@ -661,20 +680,20 @@ import { Button, Codicon, Popover, PopoverContent, PopoverTrigger, SegmentedCont
 import { createElement as h2 } from "react";
 
 // desktop/src/state.js
-import { atom, queryClient } from "@hermes/plugin-sdk";
+import { atom as atom2, queryClient } from "@hermes/plugin-sdk";
 var api = null;
 var setApi = (ctx) => {
   api = ctx;
 };
-var $now = atom(Math.floor(Date.now() / 1e3));
-var $minute = atom(Math.floor(Date.now() / 6e4));
-var $mode = atom(DEFAULTS.mode);
-var $board = atom(DEFAULTS.board);
-var $arrange = atom(DEFAULTS.arrange);
-var $density = atom(DEFAULTS.density);
-var $fields = atom(DEFAULTS.fields);
-var $color = atom(DEFAULTS.color);
-var $paused = atom(false);
+var $now = atom2(Math.floor(Date.now() / 1e3));
+var $minute = atom2(Math.floor(Date.now() / 6e4));
+var $mode = atom2(DEFAULTS.mode);
+var $board = atom2(DEFAULTS.board);
+var $arrange = atom2(DEFAULTS.arrange);
+var $density = atom2(DEFAULTS.density);
+var $fields = atom2(DEFAULTS.fields);
+var $color = atom2(DEFAULTS.color);
+var $paused = atom2(false);
 var PREFS = { mode: $mode, board: $board, arrange: $arrange, density: $density, fields: $fields, color: $color };
 var prefKey = (key, scope = readBackendScope()) => key === "board" && scope ? `board:${JSON.stringify([scope.connection, scope.profile])}` : key;
 function loadBoard(scope) {
@@ -1013,7 +1032,7 @@ function options(scope, kind, path, tail = []) {
     queryKey: [ID, kind, ...scopeKey(scope), ...tail],
     queryFn: () => requestInScope(scope, readBackendScope, () => {
       if (!api) throw new Error("kanban-graph not loaded");
-      return api.rest(path);
+      return api.rest(`${path}${path.includes("?") ? "&" : "?"}__kg_scope=${scope.epoch}.${scope.focusRevision}`);
     }),
     retry: (count, error) => !(error instanceof RouteChanged) && count < 3
   };
@@ -1403,6 +1422,7 @@ var index_default = {
     const fields = ctx.storage.get("fields", null);
     $fields.set(Array.isArray(fields) ? SUBTITLE_FIELDS.map((f) => f.id).filter((id) => fields.includes(id)) : DEFAULTS.fields);
     const unmountStyle = mountStyle(ID, CSS);
+    const stopBackendFocus = observeBackendFocus();
     ctx.setInterval(() => {
       if ($paused.get()) return;
       const now = Math.floor(Date.now() / 1e3);
@@ -1410,6 +1430,7 @@ var index_default = {
       $minute.set(Math.floor(now / 60));
     }, 1e3);
     ctx.onDispose(() => {
+      stopBackendFocus();
       unmountStyle();
       setApi(null);
     });
