@@ -159,14 +159,21 @@ function GraphView({ scope, entry, hash }) {
     const size = cardSizes.get(k)
     vp.centerOn(...cardCenter(lay.pos.get(k), size), detailPad(), size[0])
   }
-  const panelW = sel && lineage ? detailPad() : 0
+  // Don't move a card that's already visible, but don't let the inspector cover it.
+  const reveal = k => {
+    const at = lay?.pos.get(k), st = stageRef.current
+    if (!at || !st) return
+    const { x, s } = vp.v.current, left = x + at[0] * s
+    if (left < 0 || left + cardSizes.get(k)[0] * s > st.clientWidth - detailPad()) centerCard(k)
+  }
   // The wrapper has no height of its own (.kg-bar is absolutely positioned), so measure the bar.
   const barH = () => barRef.current?.firstElementChild?.offsetHeight || 44
   const fit = useCallback((anim = false) => {
     const st = stageRef.current
+    const panelW = sel && lineage ? detailPad() : 0
     const bottom = (footRef.current?.offsetHeight || 34) + 10
     if (lay && st && st.clientWidth > panelW + 40 && st.clientHeight > barH() + bottom + 10) vp.fitBox(lay.box, barH() + 10, panelW, anim, bottom)
-  }, [lay, vp, panelW])
+  }, [lay, vp, sel, lineage])
 
   // Camera policy per re-layout: first data for a view fits instantly; a filter or search change with
   // nothing selected refits (animated); otherwise one anchor task keeps its screen position (the
@@ -212,10 +219,8 @@ function GraphView({ scope, entry, hash }) {
     prev.current = { lay, cardSizes, filterSig }
   })
 
-  const fitRef = useRef(fit)
-  fitRef.current = fit
-  const selRef = useRef(sel)
-  selRef.current = sel
+  const resizeRef = useRef(null)
+  resizeRef.current = () => sel ? reveal(sel) : fit(false)
 
   // The URL is the view's address: task, filter mode, board, arrange mode. Written on every change
   // so the address bar, a copied link and any notification `activate` all name the same view.
@@ -256,12 +261,12 @@ function GraphView({ scope, entry, hash }) {
       if (s === size) return
       const first = !size
       size = s
-      if (!first && !userMoved.current && !selRef.current) fitRef.current(false)
+      if (!first && !userMoved.current) resizeRef.current()
     })
     ro.observe(st)
     if (barRef.current?.firstElementChild) ro.observe(barRef.current.firstElementChild)
     return () => { st.removeEventListener('wheel', onWheel); ro.disconnect() }
-  }, [vp])
+  }, [vp.zoomAt])
 
   const drag = useRef(null)
   const onPointerDown = e => {
@@ -295,9 +300,20 @@ function GraphView({ scope, entry, hash }) {
 
   const pick = useCallback((k, center) => {
     setSel(prevSel => (prevSel === k && !center ? null : k))
-    const at = center && lay ? lay.pos.get(k) : null
-    if (at) centerCard(k)
-  }, [lay, cardSizes, vp])
+    if (center) {
+      // The activated dependency row disappears. Keep keyboard focus inside the inspector.
+      pageRef.current?.querySelector('.kg-panel h2')?.focus({ preventScroll: true })
+    }
+    if (!lay?.pos.has(k) || (!center && k === sel)) return
+    userMoved.current = false
+    if (center) centerCard(k)
+    else reveal(k)
+  }, [lay, cardSizes, vp, sel])
+
+  const closePanel = () => {
+    pageRef.current?.querySelector('.kg-node.sel')?.focus({ preventScroll: true })
+    setSel(null)
+  }
 
   const toggle = (s, solo, present) => setOff(prevOff => {
     const n = new Set(prevOff)
@@ -317,10 +333,10 @@ function GraphView({ scope, entry, hash }) {
 
   const onKeyDown = e => {
     if (e.target.tagName === 'INPUT') {
-      if (e.key === 'Escape') { setSearch(''); e.target.blur() }
+      if (e.key === 'Escape') { e.stopPropagation(); setSearch(''); pageRef.current?.focus({ preventScroll: true }) }
       return
     }
-    if (e.key === 'Escape') setSel(null)
+    if (e.key === 'Escape') closePanel()
     else if (e.key === '0') fit(true)
     else if (e.key === '+' || e.key === '=') zoomCenter(1.25)
     else if (e.key === '-') zoomCenter(0.8)
@@ -374,5 +390,5 @@ function GraphView({ scope, entry, hash }) {
     h(Stage, { prefix: 'kg', stageRef, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onClickCapture: onStageClick } }, body),
     h('div', { ref: barRef }, h(Toolbar, { boards: boardList?.boards, search, setSearch, onFit: () => fit(true), onZoom: zoomCenter, failed: error ? String(error.message || error) : '' })),
     g ? h(Footer, { g, off, toggle, footRef, hint: `${shown}/${g.tasks.length} tasks, ${lay ? lay.links.length : 0}/${g.links.length} links, ${plural(lay ? lay.bands.length : 0, 'board')}${lay && lay.implied ? `, ${lay.implied} implied hidden` : ''}${g.hidden.length ? ` (hidden: ${g.hidden.join(', ')})` : ''}${lay && lay.quiet && !sel ? ', arrows on select' : ''}${isFetching ? ', refreshing' : ''}. Data ${hm(g.generated)}` }) : null,
-    t && lineage ? h(Panel, { t, A: lineage.A, B: lineage.B, byK: d.byK, hidden: g.hidden, generated: g.generated, onPick: pick, onClose: () => setSel(null) }) : null)
+    t && lineage ? h(Panel, { t, A: lineage.A, B: lineage.B, byK: d.byK, hidden: g.hidden, generated: g.generated, onPick: pick, onClose: closePanel }) : null)
 }

@@ -126,9 +126,9 @@ export function Panel({ t, A, B, byK, hidden, generated, onPick, onClose }) {
   const cli = `hermes kanban --board ${t.b} show ${t.id}`
   return h('aside', { className: 'kg-panel', onClick: e => e.stopPropagation(), onPointerDown: e => e.stopPropagation() },
     h('header', null,
-      h('h2', null, t.t),
+      h('h2', { tabIndex: -1 }, t.t),
       h(Tip, { label: 'Close (Esc)' }, h(Button, { size: 'icon-xs', variant: 'ghost', onClick: onClose, 'aria-label': 'Close' }, h(Codicon, { name: 'close' })))),
-    h('div', { className: 'kg-pbody' },
+    h('div', { key: t.k, className: 'kg-pbody' },
       h(KV, { rows: [
         ['Status', h(Fragment, null, h('span', { className: 'kg-pill', style: { color: m.tone } }, h(Codicon, { name: m.icon }), t.s), t.bk ? ` (${t.bk})` : '')],
         ['Id', t.id], ['Board', t.b], ['Assignee', t.a], ['Model', [t.m, t.e].filter(Boolean).join(' / ')],

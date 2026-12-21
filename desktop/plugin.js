@@ -1064,12 +1064,12 @@ function Panel({ t, A, B, byK, hidden, generated, onPick, onClose }) {
     h3(
       "header",
       null,
-      h3("h2", null, t.t),
+      h3("h2", { tabIndex: -1 }, t.t),
       h3(Tip2, { label: "Close (Esc)" }, h3(Button2, { size: "icon-xs", variant: "ghost", onClick: onClose, "aria-label": "Close" }, h3(Codicon2, { name: "close" })))
     ),
     h3(
       "div",
-      { className: "kg-pbody" },
+      { key: t.k, className: "kg-pbody" },
       h3(KV, { rows: [
         ["Status", h3(Fragment, null, h3("span", { className: "kg-pill", style: { color: m.tone } }, h3(Codicon2, { name: m.icon }), t.s), t.bk ? ` (${t.bk})` : "")],
         ["Id", t.id],
@@ -1397,13 +1397,19 @@ function GraphView({ scope, entry, hash }) {
     const size = cardSizes.get(k);
     vp.centerOn(...cardCenter(lay.pos.get(k), size), detailPad(), size[0]);
   };
-  const panelW = sel && lineage ? detailPad() : 0;
+  const reveal = (k) => {
+    const at = lay?.pos.get(k), st = stageRef.current;
+    if (!at || !st) return;
+    const { x, s } = vp.v.current, left = x + at[0] * s;
+    if (left < 0 || left + cardSizes.get(k)[0] * s > st.clientWidth - detailPad()) centerCard(k);
+  };
   const barH = () => barRef.current?.firstElementChild?.offsetHeight || 44;
   const fit = useCallback2((anim = false) => {
     const st = stageRef.current;
+    const panelW = sel && lineage ? detailPad() : 0;
     const bottom = (footRef.current?.offsetHeight || 34) + 10;
     if (lay && st && st.clientWidth > panelW + 40 && st.clientHeight > barH() + bottom + 10) vp.fitBox(lay.box, barH() + 10, panelW, anim, bottom);
-  }, [lay, vp, panelW]);
+  }, [lay, vp, sel, lineage]);
   const prev = useRef2({ lay: null, cardSizes: null, filterSig: "" });
   useLayoutEffect(() => {
     const key = `${mode}|${board}`;
@@ -1450,10 +1456,8 @@ function GraphView({ scope, entry, hash }) {
     } else vp.apply();
     prev.current = { lay, cardSizes, filterSig };
   });
-  const fitRef = useRef2(fit);
-  fitRef.current = fit;
-  const selRef = useRef2(sel);
-  selRef.current = sel;
+  const resizeRef = useRef2(null);
+  resizeRef.current = () => sel ? reveal(sel) : fit(false);
   useEffect2(() => {
     if (!canWrite()) return;
     const written = route.write({ task: sel, mode, board, arrange, connection: scope.connection, profile: scope.profile }, expectedHash.current);
@@ -1483,7 +1487,7 @@ function GraphView({ scope, entry, hash }) {
       if (s === size) return;
       const first = !size;
       size = s;
-      if (!first && !userMoved.current && !selRef.current) fitRef.current(false);
+      if (!first && !userMoved.current) resizeRef.current();
     });
     ro.observe(st);
     if (barRef.current?.firstElementChild) ro.observe(barRef.current.firstElementChild);
@@ -1491,7 +1495,7 @@ function GraphView({ scope, entry, hash }) {
       st.removeEventListener("wheel", onWheel);
       ro.disconnect();
     };
-  }, [vp]);
+  }, [vp.zoomAt]);
   const drag = useRef2(null);
   const onPointerDown = (e) => {
     if (e.button !== 0) return;
@@ -1526,9 +1530,18 @@ function GraphView({ scope, entry, hash }) {
   };
   const pick = useCallback2((k, center) => {
     setSel((prevSel) => prevSel === k && !center ? null : k);
-    const at = center && lay ? lay.pos.get(k) : null;
-    if (at) centerCard(k);
-  }, [lay, cardSizes, vp]);
+    if (center) {
+      pageRef.current?.querySelector(".kg-panel h2")?.focus({ preventScroll: true });
+    }
+    if (!lay?.pos.has(k) || !center && k === sel) return;
+    userMoved.current = false;
+    if (center) centerCard(k);
+    else reveal(k);
+  }, [lay, cardSizes, vp, sel]);
+  const closePanel = () => {
+    pageRef.current?.querySelector(".kg-node.sel")?.focus({ preventScroll: true });
+    setSel(null);
+  };
   const toggle = (s, solo, present) => setOff((prevOff) => {
     const n = new Set(prevOff);
     if (solo) {
@@ -1546,12 +1559,13 @@ function GraphView({ scope, entry, hash }) {
   const onKeyDown = (e) => {
     if (e.target.tagName === "INPUT") {
       if (e.key === "Escape") {
+        e.stopPropagation();
         setSearch("");
-        e.target.blur();
+        pageRef.current?.focus({ preventScroll: true });
       }
       return;
     }
-    if (e.key === "Escape") setSel(null);
+    if (e.key === "Escape") closePanel();
     else if (e.key === "0") fit(true);
     else if (e.key === "+" || e.key === "=") zoomCenter(1.25);
     else if (e.key === "-") zoomCenter(0.8);
@@ -1638,7 +1652,7 @@ function GraphView({ scope, entry, hash }) {
     h4(Stage, { prefix: "kg", stageRef, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onClickCapture: onStageClick } }, body),
     h4("div", { ref: barRef }, h4(Toolbar, { boards: boardList?.boards, search, setSearch, onFit: () => fit(true), onZoom: zoomCenter, failed: error ? String(error.message || error) : "" })),
     g ? h4(Footer, { g, off, toggle, footRef, hint: `${shown}/${g.tasks.length} tasks, ${lay ? lay.links.length : 0}/${g.links.length} links, ${plural(lay ? lay.bands.length : 0, "board")}${lay && lay.implied ? `, ${lay.implied} implied hidden` : ""}${g.hidden.length ? ` (hidden: ${g.hidden.join(", ")})` : ""}${lay && lay.quiet && !sel ? ", arrows on select" : ""}${isFetching ? ", refreshing" : ""}. Data ${hm(g.generated)}` }) : null,
-    t && lineage ? h4(Panel, { t, A: lineage.A, B: lineage.B, byK: d.byK, hidden: g.hidden, generated: g.generated, onPick: pick, onClose: () => setSel(null) }) : null
+    t && lineage ? h4(Panel, { t, A: lineage.A, B: lineage.B, byK: d.byK, hidden: g.hidden, generated: g.generated, onPick: pick, onClose: closePanel }) : null
   );
 }
 
