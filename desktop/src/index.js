@@ -1,6 +1,5 @@
 // Kanban graph: a live, read-only dependency graph across kanban boards. Data comes from this
-// package's own backend (dashboard/plugin_api.py via ctx.rest); the ctx.socket event stream
-// invalidates it, with a poll as the floor (the socket is a no-op on OAuth remotes).
+// package's own backend (dashboard/plugin_api.py via ctx.rest), using buffered REST polling.
 //
 // Source of desktop/plugin.js. Build: `sh scripts/rebuild.sh` (esbuild 0.28.2, one file, SDK and react
 // external; CONTRIBUTING.md has the details). The modules in kit/ are a one-time fork, edit them here.
@@ -12,7 +11,6 @@
 import { host, ROUTES_AREA, SIDEBAR_NAV_AREA, PALETTE_AREA } from '@hermes/plugin-sdk'
 import { createElement as h } from 'react'
 
-import { startLiveChannel } from './kit/live.js'
 import { mountStyle } from './kit/theme.js'
 
 // Order matters: the bundle emits modules in this order and the layout markers must wrap the
@@ -23,10 +21,11 @@ import { KG_MODES } from './layout.js'
 import './layout-end.js'
 
 import { CSS } from './css.js'
-import { COLOR_BYS, DEFAULTS, DENSITIES, ID, KEEPALIVE_S, PATH, SUBTITLE_FIELDS } from './model.js'
+import { observeBackendFocus } from './kit/live.js'
+import { COLOR_BYS, DEFAULTS, DENSITIES, ID, PATH, SUBTITLE_FIELDS } from './model.js'
 import { GraphPage } from './page.js'
 import { route } from './route.js'
-import { $arrange, $board, $color, $density, $fields, $minute, $mode, $now, $paused, $socket, setApi } from './state.js'
+import { $arrange, $color, $density, $fields, $minute, $mode, $now, $paused, setApi } from './state.js'
 
 export default {
   id: ID,
@@ -34,7 +33,6 @@ export default {
   register(ctx) {
     setApi(ctx)
     $mode.set(ctx.storage.get('mode', DEFAULTS.mode))
-    $board.set(ctx.storage.get('board', DEFAULTS.board))
     $arrange.set(KG_MODES.some(([m]) => m === ctx.storage.get('arrange')) ? ctx.storage.get('arrange') : DEFAULTS.arrange)
 
     $density.set(DENSITIES.some(d => d.id === ctx.storage.get('density')) ? ctx.storage.get('density') : DEFAULTS.density)
@@ -43,20 +41,16 @@ export default {
     $fields.set(Array.isArray(fields) ? SUBTITLE_FIELDS.map(f => f.id).filter(id => fields.includes(id)) : DEFAULTS.fields)
 
     const unmountStyle = mountStyle(ID, CSS)
-    const stopLive = startLiveChannel(ctx, {
-      status: $socket,
-      invalidate: [ID, 'graph'],
-      keepaliveS: KEEPALIVE_S,
-      isPaused: () => $paused.get(),
-      onTick: now => {
-        if ($paused.get()) return
-        $now.set(now)
-        $minute.set(Math.floor(now / 60))
-      }
-    })
+    const stopBackendFocus = observeBackendFocus()
+    ctx.setInterval(() => {
+      if ($paused.get()) return
+      const now = Math.floor(Date.now() / 1000)
+      $now.set(now)
+      $minute.set(Math.floor(now / 60))
+    }, 1000)
 
     ctx.onDispose(() => {
-      stopLive()
+      stopBackendFocus()
       unmountStyle()
       setApi(null)
     })

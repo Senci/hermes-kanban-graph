@@ -80,7 +80,7 @@ The plugin has no configuration keys. The toolbar controls are remembered on thi
 
 A running card also shows **stale 7m** with a clock icon once its worker has sent no heartbeat for more than 5 minutes (workers beat about once a minute; the dispatcher reclaims a run after 15 minutes). The count is in whole minutes. There is no setting for the 5 minutes.
 
-The pause button next to the status text freezes the graph where it is: the poll, the event socket and the run-time clock stop until you press it again, which fetches once. It is not remembered between visits.
+The pause button stops automatic refreshes and the run-time clock. Changing mode or board still loads that view. Resuming fetches the graph once, and the pause is not remembered between visits.
 
 The reset button (**Reset toolbar to defaults**) at the right end of the toolbar clears these remembered choices and returns to the defaults above.
 
@@ -92,7 +92,7 @@ The reset button (**Reset toolbar to defaults**) at the right end of the toolbar
 | The graph is empty in **Running + lineage**. | No task is running. | Switch the mode to **Open** or **All**. |
 | A `hermes://open/kanban-graph` link shows only a loader. | The desktop half is switched off. | Switch on **Kanban Graph** in **Capabilities > Plugins**. |
 | The sidebar row **Kanban graph** is missing. | The desktop half is off, or the app has not loaded it yet. | Switch it on, then run **Reload desktop plugins** from the command palette. |
-| The status in the toolbar says "polling". | The live event socket is unavailable. | Nothing to do. The graph refreshes every 15 seconds. |
+| The status in the toolbar says "polling". | Automatic refresh is active. | Nothing to do. The graph refreshes every 15 seconds. |
 
 ## More
 

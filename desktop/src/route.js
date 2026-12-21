@@ -9,9 +9,9 @@ import { createRoute } from './kit/route.js'
 
 import { KG_MODES } from './layout.js'
 import { ALL, MODE_PARAMS, MODES, PATH } from './model.js'
-import { $arrange, $board, $mode, api } from './state.js'
+import { $arrange, $board, $mode, api, setPref } from './state.js'
 
-export const route = createRoute(PATH, { select: 'task', params: ['mode', 'board', 'arrange'] })
+export const route = createRoute(PATH, { select: 'task', params: ['mode', 'board', 'arrange', 'connection', 'profile'] })
 
 // Does this payload belong to the view currently on screen? A query key change renders once
 // BEFORE the new fetch starts, so the payload in hand is still the previous view's; react-query's
@@ -36,8 +36,7 @@ export function applyRoute(r) {
     api?.storage.set('mode', r.mode)
   }
   if (r.board && r.board !== $board.get()) {
-    $board.set(r.board)
-    api?.storage.set('board', r.board)
+    setPref('board', r.board)
   }
   if (r.arrange && KG_MODES.some(([m]) => m === r.arrange) && r.arrange !== $arrange.get()) {
     $arrange.set(r.arrange)

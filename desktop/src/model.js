@@ -3,7 +3,6 @@ import { ui } from './kit/theme.js'
 export const ID = 'kanban-graph'
 export const PATH = '/kanban-graph'
 export const ALL = '__all__'
-export const KEEPALIVE_S = 15
 export const ANIM_MS = 350
 export const SEARCH_DEBOUNCE_MS = 150
 

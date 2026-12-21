@@ -1,52 +1,6 @@
 // desktop/src/index.js
-import { host as host2, ROUTES_AREA, SIDEBAR_NAV_AREA, PALETTE_AREA } from "@hermes/plugin-sdk";
+import { host as host3, ROUTES_AREA, SIDEBAR_NAV_AREA, PALETTE_AREA } from "@hermes/plugin-sdk";
 import { createElement as h5 } from "react";
-
-// desktop/src/kit/live.js
-import { atom, host, queryClient, useQuery, useValue } from "@hermes/plugin-sdk";
-var POLL_FLOOR_MS = 15e3;
-var LIVE_SAFETY_MS = 6e4;
-function useBackend() {
-  return { conn: useValue(host.state.connectionId) ?? "", profile: useValue(host.state.profile) ?? "" };
-}
-function useLiveQuery({ live = false, paused = false, pollMs = POLL_FLOOR_MS, liveMs = LIVE_SAFETY_MS, ...query }) {
-  return useQuery({ ...query, refetchInterval: paused ? false : live ? liveMs : pollMs, ...paused ? { refetchOnWindowFocus: false, refetchOnReconnect: false } : {} });
-}
-function startLiveChannel(ctx, { status = atom("off"), path = "/events", invalidate, keepaliveS = 15, burstMs = 400, onTick, isPaused }) {
-  let pending = null;
-  let lastFrame = 0;
-  let closeSocket = null;
-  status.set("off");
-  ctx.setInterval(() => {
-    const now = Math.floor(Date.now() / 1e3);
-    onTick?.(now);
-    if (status.get() === "live" && now - lastFrame > 2 * keepaliveS + 5) status.set("off");
-  }, 1e3);
-  const onFrame = (frame) => {
-    lastFrame = Math.floor(Date.now() / 1e3);
-    status.set("live");
-    if (!frame || !frame.events || !frame.events.length) return;
-    if (pending) return;
-    pending = ctx.setTimeout(() => {
-      pending = null;
-      if (isPaused?.()) return;
-      void queryClient.invalidateQueries({ queryKey: invalidate });
-    }, burstMs);
-  };
-  const open = () => {
-    closeSocket?.();
-    lastFrame = 0;
-    status.set("off");
-    closeSocket = ctx.socket(path, onFrame);
-  };
-  open();
-  const unlisten = [host.state.connectionId.listen(open), host.state.profile.listen(open)];
-  return function stop() {
-    unlisten.forEach((off) => off());
-    closeSocket?.();
-    status.set("off");
-  };
-}
 
 // desktop/src/kit/theme.js
 var ui = (name) => `var(--ui-${name})`;
@@ -428,7 +382,6 @@ ${x.end || ""}
 var ID = "kanban-graph";
 var PATH = "/kanban-graph";
 var ALL = "__all__";
-var KEEPALIVE_S = 15;
 var ANIM_MS = 350;
 var SEARCH_DEBOUNCE_MS = 150;
 var STATUS = {
@@ -510,8 +463,92 @@ var end = `
 `;
 var CSS = graphCss("kg", ANIM_MS, { bar, nodeText, panel, end });
 
+// desktop/src/kit/live.js
+import { atom, gatewayActivationEpoch, host, useGatewayActivationEpoch, useQuery, useValue } from "@hermes/plugin-sdk";
+
+// desktop/src/kit/route.js
+function focusedScope(owner, epoch, focusRevision) {
+  return owner?.connectionId && owner.profile ? { connection: owner.connectionId, profile: owner.profile, epoch, focusRevision } : null;
+}
+var scopeKey = (scope) => [scope.connection, scope.profile, scope.epoch, scope.focusRevision];
+function isCurrentScope(captured, current) {
+  return !!captured && !!current && captured.connection === current.connection && captured.profile === current.profile && captured.epoch === current.epoch && captured.focusRevision === current.focusRevision;
+}
+var RouteChanged = class extends Error {
+  constructor() {
+    super("Kanban graph route changed");
+  }
+};
+async function requestInScope(scope, getCurrent, request) {
+  const check = () => {
+    if (!isCurrentScope(scope, getCurrent())) throw new RouteChanged();
+  };
+  check();
+  try {
+    return await request();
+  } finally {
+    check();
+  }
+}
+function createRoute(path, { select, params }) {
+  const split = () => window.location.hash.replace(/^#/, "").split("?");
+  const on = () => (window.location.hash || "").replace(/^#/, "").split("?")[0] === path;
+  const read = (scope) => {
+    const [here, qs = ""] = split();
+    if (here !== path || scope === null) return null;
+    const q = new URLSearchParams(qs);
+    if (scope && (q.has("connection") || q.has("profile")) && (q.getAll("connection").length !== 1 || q.getAll("profile").length !== 1 || q.get("connection") !== scope.connection || q.get("profile") !== scope.profile)) return null;
+    const view = { [select]: q.get(select) || null };
+    for (const k of params) view[k] = q.get(k);
+    return view;
+  };
+  const href = (view) => {
+    const q = new URLSearchParams();
+    for (const k of [select, ...params]) if (view[k]) q.set(k, view[k]);
+    const qs = q.toString();
+    return qs ? `${path}?${qs}` : path;
+  };
+  const write = (view, expectedHash) => {
+    if (!on() || expectedHash !== void 0 && window.location.hash !== expectedHash) return;
+    const next = href(view);
+    if (window.location.hash.replace(/^#/, "") === next) return;
+    window.history.replaceState(null, "", `#${next}`);
+    return `#${next}`;
+  };
+  return { path, on, read, href, write };
+}
+
+// desktop/src/kit/live.js
+var POLL_MS = 15e3;
+var $owner = host.state.focusedSessionOwner;
+var $focus = atom({ owner: null, revision: 0 });
+var sameOwner = (a, b) => a?.connectionId === b?.connectionId && a?.profile === b?.profile;
+function observeBackendFocus() {
+  const update = (next) => {
+    const owner = next?.connectionId && next.profile ? next : null;
+    const previous = $focus.get();
+    if (!sameOwner(owner, previous.owner)) $focus.set({ owner, revision: previous.revision + 1 });
+  };
+  const stop = $owner.subscribe(update);
+  return () => {
+    stop();
+    update(null);
+  };
+}
+function readBackendScope() {
+  const { owner, revision } = $focus.get();
+  return sameOwner(owner, $owner.get()) ? focusedScope(owner, gatewayActivationEpoch(), revision) : null;
+}
+function useBackend() {
+  const { owner, revision } = useValue($focus);
+  return focusedScope(owner, useGatewayActivationEpoch(), revision);
+}
+function usePollingQuery({ paused = false, pollMs = POLL_MS, ...query }) {
+  return useQuery({ ...query, refetchInterval: paused ? false : pollMs, ...paused ? { refetchOnWindowFocus: false, refetchOnReconnect: false } : {} });
+}
+
 // desktop/src/page.js
-import { EmptyState, ErrorState, Loader, useValue as useValue5 } from "@hermes/plugin-sdk";
+import { Button as Button3, EmptyState, ErrorState, host as host2, Loader, useValue as useValue5 } from "@hermes/plugin-sdk";
 import { createElement as h4, Fragment as Fragment2, useCallback as useCallback2, useEffect as useEffect2, useLayoutEffect, useMemo, useRef as useRef2, useState as useState2 } from "react";
 
 // desktop/src/kit/shell.js
@@ -643,7 +680,7 @@ import { Button, Codicon, Popover, PopoverContent, PopoverTrigger, SegmentedCont
 import { createElement as h2 } from "react";
 
 // desktop/src/state.js
-import { atom as atom2, queryClient as queryClient2 } from "@hermes/plugin-sdk";
+import { atom as atom2, queryClient } from "@hermes/plugin-sdk";
 var api = null;
 var setApi = (ctx) => {
   api = ctx;
@@ -657,20 +694,24 @@ var $density = atom2(DEFAULTS.density);
 var $fields = atom2(DEFAULTS.fields);
 var $color = atom2(DEFAULTS.color);
 var $paused = atom2(false);
-var $socket = atom2("off");
 var PREFS = { mode: $mode, board: $board, arrange: $arrange, density: $density, fields: $fields, color: $color };
+var prefKey = (key, scope = readBackendScope()) => key === "board" && scope ? `board:${JSON.stringify([scope.connection, scope.profile])}` : key;
+function loadBoard(scope) {
+  $board.set(api?.storage.get(prefKey("board", scope), DEFAULTS.board) ?? DEFAULTS.board);
+}
 function setPref(key, value) {
   PREFS[key].set(value);
-  api?.storage.set(key, value);
+  api?.storage.set(prefKey(key), value);
 }
 function setPaused(on) {
   if ($paused.get() === on) return;
   $paused.set(on);
-  if (!on) void queryClient2.invalidateQueries({ queryKey: [ID, "graph"] });
+  const scope = !on && readBackendScope();
+  if (scope) void queryClient.invalidateQueries({ queryKey: [ID, "graph", ...scopeKey(scope)] });
 }
 function resetToolbar() {
   for (const [key, a] of Object.entries(PREFS)) {
-    api?.storage.remove(key);
+    api?.storage.remove(prefKey(key));
     a.set(DEFAULTS[key]);
   }
   setPaused(false);
@@ -890,10 +931,9 @@ function Panel({ t, A, B, byK, hidden, generated, onPick, onClose }) {
   );
 }
 function Toolbar({ boards, search, setSearch, onFit, onZoom, failed }) {
-  const mode = useValue3($mode), board = useValue3($board), arrange = useValue3($arrange), sock = useValue3($socket), paused = useValue3($paused);
-  const link = failed ? "offline" : sock === "live" ? "live" : "polling";
-  const frozen = paused && !failed;
-  const linkTip = frozen ? "Paused: the graph keeps what it shows until you resume" : { live: "Live: board events stream in", polling: "Polling every 15 s (event socket unavailable)", offline: `Backend unreachable: ${failed}` }[link];
+  const mode = useValue3($mode), board = useValue3($board), arrange = useValue3($arrange), paused = useValue3($paused);
+  const link = failed ? "offline" : paused ? "paused" : "polling";
+  const linkTip = failed ? `Backend unreachable: ${failed}` : paused ? "Paused: automatic graph refresh is stopped until you resume" : `Polling every ${POLL_MS / 1e3} s`;
   return h3(
     Bar,
     { prefix: "kg" },
@@ -906,10 +946,7 @@ function Toolbar({ boards, search, setSearch, onFit, onZoom, failed }) {
     h3("div", { style: { flex: "1 1 140px", maxWidth: 260 } }, h3(SearchField, { value: search, onChange: setSearch, placeholder: "Search id, title, assignee" })),
     h3(
       Select,
-      { value: board, onValueChange: (v) => {
-        $board.set(v);
-        api?.storage.set("board", v);
-      } },
+      { value: board, onValueChange: (v) => setPref("board", v) },
       h3(SelectTrigger, { style: { width: 180 }, "aria-label": "Board" }, h3(SelectValue, null)),
       h3(
         SelectContent,
@@ -938,8 +975,8 @@ function Toolbar({ boards, search, setSearch, onFit, onZoom, failed }) {
         h3(
           "span",
           { style: { fontSize: 11.5, color: TONE.muted, display: "inline-flex", alignItems: "center" } },
-          h3("span", { className: "kg-live-dot", style: { background: link === "live" ? TONE.green : link === "offline" ? TONE.red : TONE.faint } }),
-          frozen ? "paused" : link
+          h3("span", { className: "kg-live-dot", style: { background: failed ? TONE.red : TONE.faint } }),
+          link
         )
       ),
       h3(
@@ -983,29 +1020,35 @@ function Footer({ g, off, toggle, hint, footRef }) {
 }
 
 // desktop/src/data.js
-import { useQuery as useQuery2, useValue as useValue4 } from "@hermes/plugin-sdk";
+import { useValue as useValue4 } from "@hermes/plugin-sdk";
 function graphPath(mode, board) {
   const q = new URLSearchParams(MODE_PARAMS[mode] || {});
   if (board !== ALL) q.set("board", board);
   const s = q.toString();
   return s ? `/graph?${s}` : "/graph";
 }
-function useGraph(mode, board) {
-  const { conn, profile } = useBackend();
-  const live = useValue4($socket) === "live", paused = useValue4($paused);
-  return useLiveQuery({
-    queryKey: [ID, "graph", conn, profile, mode, board],
-    queryFn: () => api ? api.rest(graphPath(mode, board)) : Promise.reject(new Error("kanban-graph not loaded")),
-    placeholderData: (prev, prevQuery) => prevQuery && prevQuery.queryKey[2] === conn && prevQuery.queryKey[3] === profile ? prev : void 0,
-    live,
-    paused
+function options(scope, kind, path, tail = []) {
+  return {
+    queryKey: [ID, kind, ...scopeKey(scope), ...tail],
+    queryFn: () => requestInScope(scope, readBackendScope, () => {
+      if (!api) throw new Error("kanban-graph not loaded");
+      return api.rest(`${path}${path.includes("?") ? "&" : "?"}__kg_scope=${scope.epoch}.${scope.focusRevision}`);
+    }),
+    retry: (count, error) => !(error instanceof RouteChanged) && count < 3
+  };
+}
+function useGraph(scope, mode, board) {
+  return usePollingQuery({
+    ...options(scope, "graph", graphPath(mode, board), [mode, board]),
+    placeholderData: (prev, prevQuery) => scopeKey(scope).every((part, i) => part === prevQuery?.queryKey[i + 2]) ? prev : void 0,
+    paused: useValue4($paused)
   });
 }
-function useBoards() {
-  const { conn, profile } = useBackend();
-  return useQuery2({
-    queryKey: [ID, "boards", conn, profile],
-    queryFn: () => api.rest("/boards"),
+function useBoards(scope) {
+  return usePollingQuery({
+    ...options(scope, "boards", "/boards"),
+    paused: useValue4($paused),
+    pollMs: 6e4,
     staleTime: 6e4
   });
 }
@@ -1020,35 +1063,8 @@ function derive(g) {
   return { byK, up, down };
 }
 
-// desktop/src/kit/route.js
-function createRoute(path, { select, params }) {
-  const split = () => window.location.hash.replace(/^#/, "").split("?");
-  const on = () => (window.location.hash || "").replace(/^#/, "").split("?")[0] === path;
-  const read = () => {
-    const [here, qs = ""] = split();
-    if (here !== path) return null;
-    const q = new URLSearchParams(qs);
-    const view = { [select]: q.get(select) || null };
-    for (const k of params) view[k] = q.get(k);
-    return view;
-  };
-  const href = (view) => {
-    const q = new URLSearchParams();
-    for (const k of [select, ...params]) if (view[k]) q.set(k, view[k]);
-    const qs = q.toString();
-    return qs ? `${path}?${qs}` : path;
-  };
-  const write = (view) => {
-    if (!on()) return;
-    const next = href(view);
-    if (window.location.hash.replace(/^#/, "") === next) return;
-    window.history.replaceState(null, "", `#${next}`);
-  };
-  return { path, on, read, href, write };
-}
-
 // desktop/src/route.js
-var route = createRoute(PATH, { select: "task", params: ["mode", "board", "arrange"] });
+var route = createRoute(PATH, { select: "task", params: ["mode", "board", "arrange", "connection", "profile"] });
 function payloadIsFor(g, mode, board) {
   const want = MODE_PARAMS[mode] || {};
   const focus = (want.focus || "").split(",").filter(Boolean).sort();
@@ -1065,8 +1081,7 @@ function applyRoute(r) {
     api?.storage.set("mode", r.mode);
   }
   if (r.board && r.board !== $board.get()) {
-    $board.set(r.board);
-    api?.storage.set("board", r.board);
+    setPref("board", r.board);
   }
   if (r.arrange && KG_MODES.some(([m]) => m === r.arrange) && r.arrange !== $arrange.get()) {
     $arrange.set(r.arrange);
@@ -1076,15 +1091,44 @@ function applyRoute(r) {
 
 // desktop/src/page.js
 function GraphPage() {
-  const [entry] = useState2(() => {
-    const r = route.read();
-    if (r) applyRoute(r);
-    return r;
-  });
+  const scope = useBackend();
+  const [revision, revise] = useState2(0);
+  const hash = window.location.hash;
+  useLayoutEffect(() => {
+    const onHash = () => revise((n) => n + 1);
+    window.addEventListener("hashchange", onHash);
+    if (window.location.hash !== hash) onHash();
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  if (!scope) return h4(EmptyState, { title: "No focused graph backend", description: "Focus a resolved agent to see its boards." });
+  const entry = route.read(scope);
+  if (!entry) return h4(
+    "div",
+    null,
+    h4(EmptyState, { title: "This graph link belongs to a different backend", description: "Focus the original connection and profile, or open the focused agent’s graph instead." }),
+    h4(Button3, { onClick: () => {
+      if (window.location.hash === hash && isCurrentScope(scope, readBackendScope())) host2.navigate(PATH);
+    } }, "Open focused graph")
+  );
+  return h4(GraphEntry, { key: JSON.stringify([...scopeKey(scope), revision]), scope, entry, hash });
+}
+function GraphEntry({ scope, entry, hash }) {
+  const [ready, setReady] = useState2(false);
+  useLayoutEffect(() => {
+    if (window.location.hash !== hash || !isCurrentScope(scope, readBackendScope())) return;
+    loadBoard(scope);
+    applyRoute(entry);
+    setReady(true);
+  }, []);
+  return ready ? h4(GraphView, { scope, entry, hash }) : null;
+}
+function GraphView({ scope, entry, hash }) {
+  const expectedHash = useRef2(hash);
+  const isCurrent = () => isCurrentScope(scope, readBackendScope());
+  const canWrite = () => isCurrent() && window.location.hash === expectedHash.current;
   const mode = useValue5($mode), board = useValue5($board);
-  const { data: g, error, isLoading, isFetching, isPlaceholderData } = useGraph(mode, board);
-  const { data: boardList } = useBoards();
-  const backend = useBackend();
+  const { data: g, error, isLoading, isFetching, isPlaceholderData } = useGraph(scope, mode, board);
+  const { data: boardList } = useBoards(scope);
   useEffect2(() => () => setPaused(false), []);
   const [sel, setSel] = useState2(() => entry?.task || null);
   const [search, setSearch] = useState2("");
@@ -1112,21 +1156,21 @@ function GraphPage() {
   }, [d, sel]);
   const rel = useMemo(() => lineage ? /* @__PURE__ */ new Set([...lineage.A, ...lineage.B]) : /* @__PURE__ */ new Set(), [lineage]);
   useEffect2(() => {
-    if (!g || !deepTask.current || !payloadIsFor(g, mode, board) || d.byK.has(deepTask.current)) return;
+    if (!canWrite() || isPlaceholderData || !g || !deepTask.current || !payloadIsFor(g, mode, board) || d.byK.has(deepTask.current)) return;
     if (mode !== "all") {
       $mode.set("all");
       api?.storage.set("mode", "all");
       return;
     }
     deepTask.current = null;
-  }, [g, d, mode, board]);
+  }, [g, d, mode, board, isPlaceholderData]);
   useEffect2(() => {
-    if (!g || !deepTask.current || !d.byK.has(deepTask.current)) return;
+    if (!canWrite() || isPlaceholderData || !g || !deepTask.current || !d.byK.has(deepTask.current)) return;
     setSel(deepTask.current);
-  }, [g, d]);
+  }, [g, d, isPlaceholderData]);
   useEffect2(() => {
-    if (sel && g && !d.byK.has(sel) && !deepTask.current) setSel(null);
-  }, [g, d, sel]);
+    if (canWrite() && !isPlaceholderData && sel && g && !d.byK.has(sel) && !deepTask.current) setSel(null);
+  }, [g, d, sel, isPlaceholderData]);
   const q = useDebounced(search.trim().toLowerCase(), SEARCH_DEBOUNCE_MS);
   const shownSig = useMemo(() => {
     if (!g) return "";
@@ -1194,30 +1238,19 @@ function GraphPage() {
   const selRef = useRef2(sel);
   selRef.current = sel;
   useEffect2(() => {
-    route.write({ task: sel, mode, board, arrange });
+    if (!canWrite()) return;
+    const written = route.write({ task: sel, mode, board, arrange, connection: scope.connection, profile: scope.profile }, expectedHash.current);
+    if (written) expectedHash.current = written;
   }, [sel, mode, board, arrange]);
   useEffect2(() => {
-    const onHash = () => {
-      const r = route.read();
-      if (!r) return;
-      applyRoute(r);
-      if (r.task && r.task !== selRef.current) {
-        deepTask.current = r.task;
-        setSel(r.task);
-      } else if (!r.task && selRef.current) setSel(null);
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  useEffect2(() => {
     const k = deepTask.current;
-    if (!k || !lay || !lay.pos.has(k)) return;
+    if (!canWrite() || isPlaceholderData || !k || !lay || !lay.pos.has(k)) return;
     deepTask.current = null;
     userMoved.current = false;
     vp.animate(true);
     const [x, y] = lay.pos.get(k);
     vp.centerOn(x + NW / 2, y + NH / 2, 470);
-  }, [lay, vp]);
+  }, [lay, vp, isPlaceholderData]);
   useEffect2(() => {
     const st = stageRef.current;
     if (!st) return void 0;
@@ -1314,7 +1347,7 @@ function GraphPage() {
   };
   let body;
   if (error && !g) {
-    const where = backend.conn ? `backend "${backend.conn}", profile "${backend.profile || "default"}"` : `profile "${backend.profile || "default"}"`;
+    const where = `backend "${scope.connection}", profile "${scope.profile}"`;
     body = h4("div", { style: { paddingTop: 80 } }, h4(ErrorState, { title: "Kanban graph backend unreachable", description: `${error.message || error} (${where}). The Python half answers only on a backend where kanban-graph is installed, in plugins.enabled and restarted since; a remote gateway needs its own install. To see this machine's boards, switch the window to This device.` }));
   } else if (isLoading || !g) {
     body = h4("div", { style: { paddingTop: 120, display: "grid", placeItems: "center" } }, h4(Loader, null));
@@ -1383,31 +1416,26 @@ var index_default = {
   register(ctx) {
     setApi(ctx);
     $mode.set(ctx.storage.get("mode", DEFAULTS.mode));
-    $board.set(ctx.storage.get("board", DEFAULTS.board));
     $arrange.set(KG_MODES.some(([m]) => m === ctx.storage.get("arrange")) ? ctx.storage.get("arrange") : DEFAULTS.arrange);
     $density.set(DENSITIES.some((d) => d.id === ctx.storage.get("density")) ? ctx.storage.get("density") : DEFAULTS.density);
     $color.set(COLOR_BYS.some((c) => c.id === ctx.storage.get("color")) ? ctx.storage.get("color") : DEFAULTS.color);
     const fields = ctx.storage.get("fields", null);
     $fields.set(Array.isArray(fields) ? SUBTITLE_FIELDS.map((f) => f.id).filter((id) => fields.includes(id)) : DEFAULTS.fields);
     const unmountStyle = mountStyle(ID, CSS);
-    const stopLive = startLiveChannel(ctx, {
-      status: $socket,
-      invalidate: [ID, "graph"],
-      keepaliveS: KEEPALIVE_S,
-      isPaused: () => $paused.get(),
-      onTick: (now) => {
-        if ($paused.get()) return;
-        $now.set(now);
-        $minute.set(Math.floor(now / 60));
-      }
-    });
+    const stopBackendFocus = observeBackendFocus();
+    ctx.setInterval(() => {
+      if ($paused.get()) return;
+      const now = Math.floor(Date.now() / 1e3);
+      $now.set(now);
+      $minute.set(Math.floor(now / 60));
+    }, 1e3);
     ctx.onDispose(() => {
-      stopLive();
+      stopBackendFocus();
       unmountStyle();
       setApi(null);
     });
     const openGraph = () => {
-      host2.navigate(route.on() ? window.location.hash.replace(/^#/, "") : PATH);
+      host3.navigate(route.on() ? window.location.hash.replace(/^#/, "") : PATH);
     };
     ctx.registerMany([
       { id: "page", area: ROUTES_AREA, data: { path: PATH }, render: () => h5(GraphPage) },

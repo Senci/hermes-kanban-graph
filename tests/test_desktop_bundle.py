@@ -82,17 +82,24 @@ class StripeColorTest(unittest.TestCase):
         self.assertTrue(has(r"background: stripeTone\(t, view\.color, view\.maxP\)"))
 
 
+class BufferedReadTest(unittest.TestCase):
+    def test_graph_uses_no_event_socket(self) -> None:
+        self.assertNotIn('.socket(', BUNDLE)
+        api = Path(__file__).resolve().parents[1] / 'dashboard' / 'plugin_api.py'
+        self.assertNotIn('WebSocket', api.read_text(encoding='utf-8'))
+
+
 class PauseTest(unittest.TestCase):
     def test_toggle_is_pressed_state_and_named(self) -> None:
         self.assertTrue(has(r'"aria-label": "Pause live updates", "aria-pressed": paused'))
 
-    def test_pause_stops_polling_socket_refetch_and_the_clock(self) -> None:
+    def test_pause_stops_automatic_refetch_and_the_clock(self) -> None:
         self.assertTrue(has(r"refetchInterval: paused \? false"))
-        self.assertTrue(has(r"if \(isPaused\?\.\(\)\) return"))
-        self.assertTrue(has(r"if \(\$paused\.get\(\)\) return;\n\s+\$now\.set\(now\);\n\s+\$minute\.set\("))
+        self.assertTrue(has(r"paused \? \{ refetchOnWindowFocus: false, refetchOnReconnect: false \}"))
+        self.assertTrue(has(r"if \(\$paused\.get\(\)\) return;\s+const (\w+) = [^;]+;\s+\$now\.set\(\1\);\s+\$minute\.set\("))
 
     def test_resume_refetches_the_graph_once(self) -> None:
-        self.assertTrue(has(r'if \(!on\) void queryClient\d*\.invalidateQueries\(\{ queryKey: \[ID, "graph"\] \}\)'))
+        self.assertTrue(has(r'if \(scope\) void queryClient\d*\.invalidateQueries\(\{ queryKey: \[ID, "graph", \.\.\.scopeKey\(scope\)\] \}\)'))
 
     def test_pause_is_not_remembered(self) -> None:
         self.assertNotIn("$paused", block(r"var PREFS = \{([^}]*)\}"))

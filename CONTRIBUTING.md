@@ -8,7 +8,7 @@ can agree on the approach.
 | Path | What it is |
 |---|---|
 | `plugin.yaml`, `__init__.py` | Agent half: manifest, registers the bundled skill |
-| `dashboard/` | Backend half: `manifest.json`, REST and WebSocket routes, graph model |
+| `dashboard/` | Backend half: `manifest.json`, REST routes, graph model |
 | `desktop/src/` | Source of the desktop half: the page, sidebar row and palette entry; `kit/` holds the shared modules, forked once and edited here like the rest |
 | `desktop/plugin.js` | The desktop half as Hermes loads it, built from `desktop/src`; never edited by hand |
 | `scripts/` | `rebuild.sh` and `build.mjs` build `desktop/plugin.js`; `esbuild-lock.json` pins the esbuild install |

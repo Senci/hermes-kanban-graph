@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Desktop refresh now uses buffered REST polling instead of the `/events` WebSocket, allowing the v1 plugin host to serve graph reads.
+
 ## [0.2.5] - 2026-11-09
 
 ### Changed

@@ -1,9 +1,10 @@
-import { useQuery, useValue } from '@hermes/plugin-sdk'
+import { useValue } from '@hermes/plugin-sdk'
 
-import { useBackend, useLiveQuery } from './kit/live.js'
+import { readBackendScope, usePollingQuery } from './kit/live.js'
+import { requestInScope, RouteChanged, scopeKey } from './kit/route.js'
 
 import { ALL, ID, MODE_PARAMS } from './model.js'
-import { $paused, $socket, api } from './state.js'
+import { $paused, api } from './state.js'
 
 export function graphPath(mode, board) {
   const q = new URLSearchParams(MODE_PARAMS[mode] || {})
@@ -12,25 +13,32 @@ export function graphPath(mode, board) {
   return s ? `/graph?${s}` : '/graph'
 }
 
-// Data is per backend: a gateway or profile switch must neither reuse nor show another backend's
-// graph, so connection and profile are in the key and placeholder data crosses only a same-backend change.
-export function useGraph(mode, board) {
-  const { conn, profile } = useBackend()
-  const live = useValue($socket) === 'live', paused = useValue($paused)
-  return useLiveQuery({
-    queryKey: [ID, 'graph', conn, profile, mode, board],
-    queryFn: () => (api ? api.rest(graphPath(mode, board)) : Promise.reject(new Error('kanban-graph not loaded'))),
-    placeholderData: (prev, prevQuery) => (prevQuery && prevQuery.queryKey[2] === conn && prevQuery.queryKey[3] === profile ? prev : undefined),
-    live,
-    paused
+// Keep cache, placeholder data and in-flight reads within one visit to a focused backend.
+function options(scope, kind, path, tail = []) {
+  return {
+    queryKey: [ID, kind, ...scopeKey(scope), ...tail],
+    queryFn: () => requestInScope(scope, readBackendScope, () => {
+      if (!api) throw new Error('kanban-graph not loaded')
+      // SDK v1 coalesces in-flight GETs by owner and URL, independent of the query key.
+      return api.rest(`${path}${path.includes('?') ? '&' : '?'}__kg_scope=${scope.epoch}.${scope.focusRevision}`)
+    }),
+    retry: (count, error) => !(error instanceof RouteChanged) && count < 3
+  }
+}
+
+export function useGraph(scope, mode, board) {
+  return usePollingQuery({
+    ...options(scope, 'graph', graphPath(mode, board), [mode, board]),
+    placeholderData: (prev, prevQuery) => scopeKey(scope).every((part, i) => part === prevQuery?.queryKey[i + 2]) ? prev : undefined,
+    paused: useValue($paused)
   })
 }
 
-export function useBoards() {
-  const { conn, profile } = useBackend()
-  return useQuery({
-    queryKey: [ID, 'boards', conn, profile],
-    queryFn: () => api.rest('/boards'),
+export function useBoards(scope) {
+  return usePollingQuery({
+    ...options(scope, 'boards', '/boards'),
+    paused: useValue($paused),
+    pollMs: 60_000,
     staleTime: 60_000
   })
 }

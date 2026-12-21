@@ -1,8 +1,7 @@
-# REST and WebSocket API
+# REST API
 
 The backend half mounts on the local Hermes backend under `/api/plugins/kanban-graph/`. It uses the
-backend's normal session auth; the desktop page calls it through the SDK's `ctx.rest` and
-`ctx.socket`. All routes are read-only.
+backend's normal session auth; the desktop page calls it through the SDK's `ctx.rest`. All routes are read-only and return buffered JSON.
 
 ## `GET /boards`
 
@@ -59,23 +58,3 @@ Task fields:
 
 `links` are `[parent, child]` node keys: the parent must finish before the child. Links touching a
 task outside the response are dropped.
-
-## `WS /events`
-
-| Query | Type | Default | Meaning |
-|---|---|---|---|
-| `board` | string, repeatable | all boards | Boards to tail |
-
-The socket uses Hermes's own WebSocket auth (`?token=`, `?ticket=` or `?internal=`, which
-`ctx.socket` adds) and closes with 1008 when that gate refuses or is unavailable.
-
-Frames:
-
-| Frame | When |
-|---|---|
-| `{"hello": true}` | Once, after connect |
-| `{"board": "<slug>", "cursor": 43, "events": [...]}` | New `task_events` rows, up to 200 per frame; each event has `id`, `task_id`, `run_id`, `kind`, `created_at` |
-| `{"ping": 1791000000}` | After 15 s without another frame |
-
-The server polls the board databases every 0.5 s and picks up new boards every 10 s. The desktop
-page refetches `/graph` on event frames and treats 35 s of silence as a lost socket.
