@@ -186,7 +186,16 @@ def build(boards: list[Board], *, root: Path, include_archived: bool = False,
     hide, focus = hide or set(), focus or set()
     out_boards, out_tasks, out_links = [], [], []
     for b in boards:
-        rows, links = read_board(b.db, include_archived, hide, focus)
+        try:
+            rows, links = read_board(b.db, include_archived, hide, focus)
+        except sqlite3.DatabaseError:
+            # A board written concurrently can briefly look malformed; retry
+            # once, then skip it so one board cannot take down the whole graph.
+            time.sleep(0.2)
+            try:
+                rows, links = read_board(b.db, include_archived, hide, focus)
+            except sqlite3.DatabaseError:
+                continue
         if not rows:
             continue
         counts: dict[str, int] = {}

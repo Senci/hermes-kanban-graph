@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -111,6 +113,19 @@ class GraphModelTest(unittest.TestCase):
     def test_latest_event_id(self) -> None:
         self.assertEqual(gm.latest_event_id(self.board.db), 1)
 
+    def test_build_retries_unreadable_board_once_and_recovers(self) -> None:
+        read_board = gm.read_board
+
+        def retry(*args):
+            if read.call_count == 1:
+                raise sqlite3.DatabaseError("transient read failure")
+            return read_board(*args)
+
+        with patch.object(gm, "read_board", side_effect=retry) as read, patch.object(gm.time, "sleep") as sleep:
+            self.assertEqual([b["slug"] for b in self.build()["boards"]], ["demo"])
+        self.assertEqual(read.call_count, 2)
+        sleep.assert_called_once_with(0.2)
+
     def test_lineage(self) -> None:
         self.assertEqual(gm.lineage({"b"}, LINKS), {"a", "b", "c", "e"})
 
@@ -134,6 +149,46 @@ class GraphModelTest(unittest.TestCase):
     def test_live_worker_never_borrows_another_task_session(self) -> None:
         self._state_db([("session-b", "kanban", "Task B", 1002), ("session-u", "kanban", None, 1005)])
         self.assertIsNone(gm.live_worker(self.tmp, "default", "Task A", 1000))
+
+
+class GraphRoutesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.board = make_board(self.tmp)
+        # Only stub hosting/import seams so the CI suite stays stdlib-only.
+        fastapi = ModuleType("fastapi")
+        fastapi.APIRouter = lambda: SimpleNamespace(get=lambda path: lambda fn: fn)
+        fastapi.HTTPException = RuntimeError
+        fastapi.Query = lambda default=None, **kw: default
+        cli = ModuleType("hermes_cli")
+        cli.kanban_db = None
+        constants = ModuleType("hermes_constants")
+        constants.get_default_hermes_root = lambda: self.tmp
+        with patch.dict(sys.modules, {m.__name__: m for m in (fastapi, cli, constants)}):
+            self.api = _load("kg_plugin_api", ROOT / "dashboard" / "plugin_api.py")
+
+    def graph(self, *boards):
+        with patch.object(self.api, "_boards", return_value=list(boards)):
+            return self.api.get_graph(board=[], focus=[], hide=[], include_archived=False,
+                                      include_archived_boards=False)
+
+    def test_graph_keeps_readable_board_when_another_board_is_unreadable(self) -> None:
+        unreadable = self.tmp / "unreadable.db"
+        unreadable.write_bytes(b"not a SQLite database")
+        bad = gm.Board(slug="bad", name="Bad", db=unreadable)
+        graph = self.graph(bad, self.board)
+        self.assertEqual([b["slug"] for b in graph["boards"]], ["demo"])
+        self.assertEqual({t["b"] for t in graph["tasks"]}, {"demo"})
+        self.assertEqual(graph["links"], [["demo/a", "demo/b"], ["demo/b", "demo/c"], ["demo/a", "demo/c"]])
+        self.assertEqual(graph["cursors"], {"bad": 0, "demo": 1})
+
+    def test_graph_keeps_tasks_when_only_event_cursor_is_unavailable(self) -> None:
+        with sqlite3.connect(self.board.db) as con:
+            con.execute("drop table task_events")
+        con.close()
+        graph = self.graph(self.board)
+        self.assertEqual([b["slug"] for b in graph["boards"]], ["demo"])
+        self.assertEqual(graph["cursors"], {"demo": 0})
 
 
 if __name__ == "__main__":
