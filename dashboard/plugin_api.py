@@ -47,15 +47,17 @@ def _split(values: list[str]) -> set[str]:
     return {s.strip() for v in values for s in v.split(",") if s.strip()}
 
 
+def _board_cursor(db: Path) -> int:
+    try:
+        return gm.latest_event_id(db)
+    except sqlite3.Error:
+        return 0
+
+
 @router.get("/boards")
 def list_boards(include_archived_boards: bool = Query(False)):
-    rows = []
-    for b in _boards(include_archived_boards):
-        try:
-            cursor = gm.latest_event_id(b.db)
-        except sqlite3.Error:
-            cursor = 0
-        rows.append({"slug": b.slug, "name": b.name, "cursor": cursor})
+    rows = [{"slug": b.slug, "name": b.name, "cursor": _board_cursor(b.db)}
+            for b in _boards(include_archived_boards)]
     return {"boards": rows}
 
 
@@ -76,5 +78,5 @@ def get_graph(
         known = [b for b in known if b.slug in wanted]
     graph = gm.build(known, root=get_default_hermes_root(), include_archived=include_archived,
                      hide=_split(hide), focus=_split(focus))
-    graph["cursors"] = {b.slug: gm.latest_event_id(b.db) for b in known}
+    graph["cursors"] = {b.slug: _board_cursor(b.db) for b in known}
     return graph

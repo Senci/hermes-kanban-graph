@@ -13,7 +13,7 @@ backend's normal session auth; the desktop page calls it through the SDK's `ctx.
 {"boards": [{"slug": "website-relaunch", "name": "Website relaunch", "cursor": 42}]}
 ```
 
-`cursor` is the board's latest `task_events.id`.
+`cursor` is the board's latest `task_events.id`, or `0` if no event is available or the cursor can't be read.
 
 ## `GET /graph`
 
@@ -40,6 +40,9 @@ Response, abbreviated:
   "cursors": {"website-relaunch": 42}
 }
 ```
+
+If a board's graph data cannot be read after one retry, `/graph` omits its graph data and still
+returns the other boards. The `cursors` map uses the same fallback as `/boards`.
 
 Task fields:
 
