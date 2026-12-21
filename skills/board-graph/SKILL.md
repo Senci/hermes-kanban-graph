@@ -15,8 +15,7 @@ The `kanban-graph` plugin gives two views of the same graph. Both are read-only 
 with the same layout code.
 
 - **Live page** in Hermes Desktop at `#/kanban-graph`: pan and zoom across every board, click a
-  task to select it plus everything upstream and downstream, with a detail panel. It tails
-  `task_events` over one WebSocket and re-lays out as work moves. Use it whenever the user is in
+  task to select it plus everything upstream and downstream, with a detail panel. It polls the focused backend and re-lays out as work moves. Use it whenever the user is in
   the desktop app.
 - **Snapshot**: `snapshot/kanban_graph.py` in the plugin directory renders a standalone HTML file.
   Use it only without the desktop app: CI, a remote or OAuth gateway, or when the user wants a file.

@@ -12,14 +12,44 @@
 // time so a copied link fully determines the view; an absent param falls back to the caller's
 // remembered preference.
 
+export function focusedScope(owner, epoch) {
+  return owner?.connectionId && owner.profile
+    ? { connection: owner.connectionId, profile: owner.profile, epoch }
+    : null
+}
+
+export const scopeKey = scope => [scope.connection, scope.profile, scope.epoch]
+
+export function isCurrentScope(captured, current) {
+  return !!captured && !!current && captured.connection === current.connection &&
+    captured.profile === current.profile && captured.epoch === current.epoch
+}
+
+export class RouteChanged extends Error {
+  constructor() { super('Kanban graph route changed') }
+}
+
+export async function requestInScope(scope, getCurrent, request) {
+  const check = () => { if (!isCurrentScope(scope, getCurrent())) throw new RouteChanged() }
+  check()
+  try {
+    return await request()
+  } finally {
+    check()
+  }
+}
+
 export function createRoute(path, { select, params }) {
   const split = () => window.location.hash.replace(/^#/, '').split('?')
   const on = () => (window.location.hash || '').replace(/^#/, '').split('?')[0] === path
 
-  const read = () => {
+  const read = scope => {
     const [here, qs = ''] = split()
-    if (here !== path) return null
+    if (here !== path || scope === null) return null
     const q = new URLSearchParams(qs)
+    if (scope && (q.has('connection') || q.has('profile')) &&
+        (q.getAll('connection').length !== 1 || q.getAll('profile').length !== 1 ||
+         q.get('connection') !== scope.connection || q.get('profile') !== scope.profile)) return null
     const view = { [select]: q.get(select) || null }
     for (const k of params) view[k] = q.get(k)
     return view
@@ -32,11 +62,12 @@ export function createRoute(path, { select, params }) {
     return qs ? `${path}?${qs}` : path
   }
 
-  const write = view => {
-    if (!on()) return
+  const write = (view, expectedHash) => {
+    if (!on() || (expectedHash !== undefined && window.location.hash !== expectedHash)) return
     const next = href(view)
     if (window.location.hash.replace(/^#/, '') === next) return
     window.history.replaceState(null, '', `#${next}`)
+    return `#${next}`
   }
 
   return { path, on, read, href, write }

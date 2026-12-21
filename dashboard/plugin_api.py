@@ -1,28 +1,22 @@
 """kanban-graph backend, mounted at /api/plugins/kanban-graph/.
 
 GET /boards lists boards, GET /graph returns the laid-out dependency graph across one, several or all
-boards (with run history and the live worker session for running tasks), and the /events WebSocket
-tails task_events on every board at once so the page needs one socket instead of one per board.
+boards, with run history and the live worker session for running tasks. Both routes return buffered JSON.
 Read-only throughout: every DB is opened with mode=ro.
 """
 
 from __future__ import annotations
 
-import asyncio
 import importlib.util
-import logging
 import sqlite3
 import sys
-import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status as http_status
+from fastapi import APIRouter, HTTPException, Query
 
 from hermes_cli import kanban_db
 from hermes_constants import get_default_hermes_root
 
-log = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -39,12 +33,6 @@ def _load_model():
 
 
 gm = _load_model()
-
-EVENT_POLL_SECONDS = 0.5
-EVENTS_PER_FRAME = 200
-# Idle sockets get a ping this often so the page can tell "quiet board" from "dead socket".
-KEEPALIVE_SECONDS = 15
-
 
 def _boards(include_archived_boards: bool = False) -> list:
     out = []
@@ -90,104 +78,3 @@ def get_graph(
                      hide=_split(hide), focus=_split(focus))
     graph["cursors"] = {b.slug: gm.latest_event_id(b.db) for b in known}
     return graph
-
-
-def _ws_upgrade_authorized(ws: WebSocket) -> bool:
-    """Same gate as the bundled kanban socket (``?token=`` / ``?ticket=`` / ``?internal=``).
-    Fails closed: a Hermes without that gate gets no socket and the page falls back to polling."""
-    try:
-        from hermes_cli import web_server_chat as _ws
-    except Exception:
-        return False
-    return bool(_ws._ws_auth_ok(ws))
-
-
-class _MultiTail:
-    """task_events tailer over every board, on one dedicated thread (sqlite connections are
-    thread-affine). Boards created after the handshake are picked up on the next rescan."""
-
-    RESCAN_EVERY = 20
-
-    def __init__(self, slugs: set[str]) -> None:
-        self._slugs = slugs
-        self._conns: dict[str, sqlite3.Connection] = {}
-        self._cursors: dict[str, int] = {}
-        self._tick = 0
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kanban-graph-events")
-
-    def _rescan(self) -> None:
-        for b in _boards():
-            if (self._slugs and b.slug not in self._slugs) or b.slug in self._conns:
-                continue
-            con = gm.ro_connect(b.db)
-            self._conns[b.slug] = con
-            self._cursors[b.slug] = int(con.execute("select coalesce(max(id), 0) from task_events").fetchone()[0])
-
-    def _fetch(self) -> list[dict]:
-        if self._tick % self.RESCAN_EVERY == 0:
-            self._rescan()
-        self._tick += 1
-        frames = []
-        for slug, con in list(self._conns.items()):
-            try:
-                rows = con.execute("select id, task_id, run_id, kind, created_at from task_events "
-                                   "where id > ? order by id limit ?",
-                                   (self._cursors[slug], EVENTS_PER_FRAME)).fetchall()
-            except sqlite3.Error as exc:
-                log.debug("kanban-graph: board %s tail failed: %s", slug, exc)
-                con.close()
-                del self._conns[slug]
-                continue
-            if rows:
-                self._cursors[slug] = rows[-1]["id"]
-                frames.append({"board": slug, "cursor": rows[-1]["id"], "events": [dict(r) for r in rows]})
-        return frames
-
-    def _close(self) -> None:
-        for con in self._conns.values():
-            con.close()
-        self._conns.clear()
-
-    async def poll(self) -> list[dict]:
-        return await asyncio.get_running_loop().run_in_executor(self._executor, self._fetch)
-
-    async def shutdown(self) -> None:
-        try:
-            await asyncio.get_running_loop().run_in_executor(self._executor, self._close)
-        finally:
-            self._executor.shutdown(wait=True, cancel_futures=True)
-
-
-@router.websocket("/events")
-async def stream_events(ws: WebSocket):
-    if not _ws_upgrade_authorized(ws):
-        await ws.close(code=http_status.WS_1008_POLICY_VIOLATION)
-        return
-    await ws.accept()
-    tail = _MultiTail(_split(ws.query_params.getlist("board")))
-    try:
-        await ws.send_json({"hello": True})
-        last_sent = time.monotonic()
-        while True:
-            try:
-                msg = await asyncio.wait_for(ws.receive(), timeout=EVENT_POLL_SECONDS)
-                if msg["type"] == "websocket.disconnect":
-                    return
-            except asyncio.TimeoutError:
-                pass
-            for frame in await tail.poll():
-                await ws.send_json(frame)
-                last_sent = time.monotonic()
-            if time.monotonic() - last_sent >= KEEPALIVE_SECONDS:
-                await ws.send_json({"ping": int(time.time())})
-                last_sent = time.monotonic()
-    except (WebSocketDisconnect, asyncio.CancelledError):
-        return
-    except Exception as exc:
-        log.warning("kanban-graph event stream error: %s", exc)
-        try:
-            await ws.close()
-        except Exception:
-            pass
-    finally:
-        await tail.shutdown()

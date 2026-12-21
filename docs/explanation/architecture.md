@@ -14,7 +14,7 @@ flowchart LR
   end
   DB[("kanban boards<br/>SQLite, read-only")]
   A -- "registers" --> SK["skill kanban-graph:board-graph"]
-  B -- "GET /graph, WS /events" --> C
+  B -- "GET /graph, GET /boards" --> C
   DB --> B
   DB --> S
   S --> H["graph.html"]
@@ -39,28 +39,20 @@ sequenceDiagram
   participant P as Desktop page
   participant B as Backend routes
   participant D as Board DBs
-  P->>B: GET /graph?focus=running
-  B->>D: read tasks, links, runs (mode=ro)
-  B-->>P: tasks, links, cursors
-  P->>B: WS /events
-  loop every 0.5 s
-    B->>D: task_events where id > cursor
-    B-->>P: {board, cursor, events}
+  loop every 15 s while active
+    P->>B: GET /graph?focus=running
+    B->>D: read tasks, links, runs (mode=ro)
+    B-->>P: tasks, links, cursors
   end
-  P->>B: GET /graph (debounced)
 ```
 
-Events only say "something changed"; the page refetches the graph instead of patching it. A
-graph of a few hundred tasks is small, and a full refetch can never drift from the database. When
-the socket is not available (an OAuth remote gateway, an older Hermes) the page polls every 15 s
-and says so in the toolbar.
+The page polls the graph every 15 s and the board picker every minute. Both use buffered JSON
+so the v1 plugin host can serve the requests. Pause stops automatic refreshes and resume fetches
+the graph immediately. The toolbar indicates `polling`, `paused`, or `offline`.
 
-The toolbar's indicator reads `live`, `polling` or `offline`. A failing graph fetch outranks the
-socket and shows `offline`: the SDK binds a plugin socket to a backend once, at connect, while
-REST calls follow the window's current gateway and profile, so a socket could be live on one
-backend while the page reads another. The page reopens the socket whenever the window's
-connection or profile changes, and keys its cached graph by both, so a switch never shows the
-previous backend's data.
+Reads follow the focused agent. The connection, profile and activation epoch scope each query,
+and an in-flight response from a previous scope is discarded. Board discovery still depends on
+Hermes's internal Kanban module; buffered transport does not make that a supported public API.
 
 ## Layout
 

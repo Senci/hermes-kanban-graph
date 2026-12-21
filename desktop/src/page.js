@@ -1,33 +1,61 @@
-import { EmptyState, ErrorState, Loader, useValue } from '@hermes/plugin-sdk'
+import { Button, EmptyState, ErrorState, host, Loader, useValue } from '@hermes/plugin-sdk'
 import { createElement as h, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { Shell, Stage } from './kit/shell.js'
 import { useDebounced, walk } from './kit/util.js'
-import { useBackend } from './kit/live.js'
+import { readBackendScope, useBackend } from './kit/live.js'
+import { isCurrentScope, scopeKey } from './kit/route.js'
 import { useViewport } from './kit/viewport.js'
 
 import { Footer, Node, Panel, plural, SEP, Toolbar } from './components.js'
 import { derive, useBoards, useGraph } from './data.js'
 import { hm } from './format.js'
 import { KG_MODES, kgHeadFont, kgLayout } from './layout.js'
-import { ALL, ANIM_MS, SEARCH_DEBOUNCE_MS } from './model.js'
+import { ALL, ANIM_MS, PATH, SEARCH_DEBOUNCE_MS } from './model.js'
 import { applyRoute, payloadIsFor, route } from './route.js'
 import { NH, NW } from './sizes.js'
-import { $arrange, $board, $color, $density, $fields, $mode, api, setPaused } from './state.js'
+import { $arrange, $board, $color, $density, $fields, $mode, api, loadBoard, setPaused } from './state.js'
 
 export function GraphPage() {
-  // The deep link is authoritative on entry, so the first query already asks for the linked board
-  // and mode. Read once, lazily: an effect would fire after that first fetch had already asked for
-  // the remembered view.
-  const [entry] = useState(() => {
-    const r = route.read()
-    if (r) applyRoute(r)
-    return r
-  })
+  const scope = useBackend()
+  const [revision, revise] = useState(0)
+  const hash = window.location.hash
+  useLayoutEffect(() => {
+    const onHash = () => revise(n => n + 1)
+    window.addEventListener('hashchange', onHash)
+    // Cover a navigation between render and listener registration.
+    if (window.location.hash !== hash) onHash()
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  if (!scope) return h(EmptyState, { title: 'No focused graph backend', description: 'Focus a resolved agent to see its boards.' })
+  const entry = route.read(scope)
+  if (!entry) return h('div', null,
+    h(EmptyState, { title: 'This graph link belongs to a different backend', description: 'Focus the original connection and profile, or open the focused agent’s graph instead.' }),
+    h(Button, { onClick: () => {
+      if (window.location.hash === hash && isCurrentScope(scope, readBackendScope())) host.navigate(PATH)
+    } }, 'Open focused graph'))
+  return h(GraphEntry, { key: JSON.stringify([...scopeKey(scope), revision]), scope, entry, hash })
+}
+
+function GraphEntry({ scope, entry, hash }) {
+  const [ready, setReady] = useState(false)
+  // Apply the link before mounting the data view, not during render or after the first request.
+  useLayoutEffect(() => {
+    if (window.location.hash !== hash || !isCurrentScope(scope, readBackendScope())) return
+    loadBoard(scope)
+    applyRoute(entry)
+    setReady(true)
+  }, [])
+  return ready ? h(GraphView, { scope, entry, hash }) : null
+}
+
+function GraphView({ scope, entry, hash }) {
+  const expectedHash = useRef(hash)
+  const isCurrent = () => isCurrentScope(scope, readBackendScope())
+  const canWrite = () => isCurrent() && window.location.hash === expectedHash.current
   const mode = useValue($mode), board = useValue($board)
-  const { data: g, error, isLoading, isFetching, isPlaceholderData } = useGraph(mode, board)
-  const { data: boardList } = useBoards()
-  const backend = useBackend()
+  const { data: g, error, isLoading, isFetching, isPlaceholderData } = useGraph(scope, mode, board)
+  const { data: boardList } = useBoards(scope)
   // A pause belongs to this visit; coming back to a frozen graph would look broken.
   useEffect(() => () => setPaused(false), [])
   const [sel, setSel] = useState(() => entry?.task || null)
@@ -64,25 +92,22 @@ export function GraphPage() {
   // once rather than landing on nothing, and a task absent even there is dropped so it stops
   // blocking ordinary selection clearing. Both wait for a payload that belongs to the current view.
   useEffect(() => {
-    if (!g || !deepTask.current || !payloadIsFor(g, mode, board) || d.byK.has(deepTask.current)) return
+    if (!canWrite() || isPlaceholderData || !g || !deepTask.current || !payloadIsFor(g, mode, board) || d.byK.has(deepTask.current)) return
     if (mode !== 'all') {
       $mode.set('all')
       api?.storage.set('mode', 'all')
       return
     }
     deepTask.current = null
-  }, [g, d, mode, board])
+  }, [g, d, mode, board, isPlaceholderData])
 
   useEffect(() => {
-    if (!g || !deepTask.current || !d.byK.has(deepTask.current)) return
+    if (!canWrite() || isPlaceholderData || !g || !deepTask.current || !d.byK.has(deepTask.current)) return
     setSel(deepTask.current)
-  }, [g, d])
+  }, [g, d, isPlaceholderData])
 
   // A refresh that drops the selected task clears the selection instead of pointing at nothing.
-  useEffect(() => { if (sel && g && !d.byK.has(sel) && !deepTask.current) setSel(null) }, [g, d, sel])
-
-  // A deep link or OS link that arrives while the page is already mounted (notification click,
-  // hash edit, palette re-fire) re-applies without a remount. Registered below, next to selRef.
+  useEffect(() => { if (canWrite() && !isPlaceholderData && sel && g && !d.byK.has(sel) && !deepTask.current) setSel(null) }, [g, d, sel, isPlaceholderData])
 
   // Visible set: status chips and search, plus the selection's lineage so a click always shows it.
   const q = useDebounced(search.trim().toLowerCase(), SEARCH_DEBOUNCE_MS)
@@ -155,34 +180,22 @@ export function GraphPage() {
   // The URL is the view's address: task, filter mode, board, arrange mode. Written on every change
   // so the address bar, a copied link and any notification `activate` all name the same view.
   useEffect(() => {
-    route.write({ task: sel, mode, board, arrange })
+    if (!canWrite()) return
+    const written = route.write({ task: sel, mode, board, arrange, connection: scope.connection, profile: scope.profile }, expectedHash.current)
+    if (written) expectedHash.current = written
   }, [sel, mode, board, arrange])
-
-  useEffect(() => {
-    const onHash = () => {
-      const r = route.read()
-      if (!r) return
-      applyRoute(r)
-      if (r.task && r.task !== selRef.current) {
-        deepTask.current = r.task
-        setSel(r.task)
-      } else if (!r.task && selRef.current) setSel(null)
-    }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
-  }, [])
 
   // Non-null when the selection came from outside the page: the camera centres on it once the
   // layout has placed it, then clears.
   useEffect(() => {
     const k = deepTask.current
-    if (!k || !lay || !lay.pos.has(k)) return
+    if (!canWrite() || isPlaceholderData || !k || !lay || !lay.pos.has(k)) return
     deepTask.current = null
     userMoved.current = false
     vp.animate(true)
     const [x, y] = lay.pos.get(k)
     vp.centerOn(x + NW / 2, y + NH / 2, 470)
-  }, [lay, vp])
+  }, [lay, vp, isPlaceholderData])
 
   useEffect(() => {
     const st = stageRef.current
@@ -281,7 +294,7 @@ export function GraphPage() {
 
   let body
   if (error && !g) {
-    const where = backend.conn ? `backend "${backend.conn}", profile "${backend.profile || 'default'}"` : `profile "${backend.profile || 'default'}"`
+    const where = `backend "${scope.connection}", profile "${scope.profile}"`
     body = h('div', { style: { paddingTop: 80 } }, h(ErrorState, { title: 'Kanban graph backend unreachable', description: `${error.message || error} (${where}). The Python half answers only on a backend where kanban-graph is installed, in plugins.enabled and restarted since; a remote gateway needs its own install. To see this machine's boards, switch the window to This device.` }))
   } else if (isLoading || !g) {
     body = h('div', { style: { paddingTop: 120, display: 'grid', placeItems: 'center' } }, h(Loader, null))

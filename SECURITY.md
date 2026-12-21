@@ -11,9 +11,7 @@ week.
 - **Board databases:** read-only (`sqlite3` URI `mode=ro`). It never writes, migrates or locks a
   board for writing.
 - **Session database:** read-only, for a running task's latest tool calls.
-- **Network:** none of its own. Its REST routes and WebSocket mount on the local Hermes backend
-  under `/api/plugins/kanban-graph/`; the socket uses Hermes's own WebSocket auth gate and refuses
-  the upgrade when that gate is unavailable.
+- **Network:** none of its own. Its read-only REST routes mount under `/api/plugins/kanban-graph/` and use Hermes's backend authentication.
 - **Desktop renderer:** only the public plugin SDK. No dynamic code, no remote scripts, no
   self-updating.
 - **Snapshot CLI:** reads the boards and writes one HTML file where you tell it to. The file
