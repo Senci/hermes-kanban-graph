@@ -24,11 +24,25 @@ export const MODES = [
   { id: 'open', label: 'Open' },
   { id: 'all', label: 'All' }
 ]
+export const INDICATORS = [
+  { id: 'priority', label: 'Priority', icon: 'arrow-up', tone: ui('yellow'), signal: t => t.p > 0 && `Priority ${t.p}` },
+  { id: 'blocked', label: 'Blocked', icon: 'error', tone: ui('red'), signal: t => t.bk ? `Blocked: ${t.bk}` : t.s === 'blocked' && 'Blocked' },
+  { id: 'failed', label: 'Failed runs', icon: 'warning', tone: ui('red'), signal: t => t.f > 0 && `${t.f} failed run${t.f === 1 ? '' : 's'}` },
+  { id: 'stale', label: 'Stale heartbeat', icon: 'watch', tone: ui('yellow'), signal: (_, silent) => silent > 0 && `No heartbeat for ${silent} min` }
+]
+const indicatorIds = INDICATORS.map(b => b.id)
+export const normalizeIndicators = value => Array.isArray(value) ? indicatorIds.filter(id => value.includes(id)) : indicatorIds
+export const cardIndicators = (t, silent) => INDICATORS.flatMap(({ id, icon, tone, signal }) => {
+  const label = signal(t, silent)
+  return label ? [{ id, icon, tone, label }] : []
+})
+
 // What a fresh install shows, and what the toolbar's reset control restores.
-export const DEFAULTS = { mode: 'running', board: ALL, arrange: 'flow', density: 'comfortable', color: 'status', fields: ['id', 'assignee', 'model'] }
+export const DEFAULTS = { mode: 'running', board: ALL, arrange: 'flow', density: 'comfortable', color: 'status', fields: ['id', 'assignee', 'model'], indicators: indicatorIds }
 export const DENSITIES = [
   { id: 'comfortable', label: 'Comfortable' },
-  { id: 'compact', label: 'Compact' }
+  { id: 'compact', label: 'Compact' },
+  { id: 'condensed', label: 'Condensed' }
 ]
 export const COLOR_BYS = [
   { id: 'status', label: 'Status' },
@@ -57,5 +71,11 @@ export const SUBTITLE_FIELDS = [
   { id: 'assignee', label: 'Assignee' },
   { id: 'model', label: 'Model' }
 ]
+export const SEP = ' · '
+export function cardSubtitle(t, fields) {
+  const show = id => fields.includes(id)
+  return [show('id') && t.id, show('assignee') && t.a, show('model') && t.m && t.m.replace('claude-', '')].filter(Boolean).join(SEP)
+}
+
 export const MODE_PARAMS = { running: { focus: 'running' }, open: { hide: 'done' }, all: {} }
 

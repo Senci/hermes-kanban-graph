@@ -19,9 +19,8 @@ import { TONE } from './kit/theme.js'
 
 import { curRun, dur, fmt, hm, staleAge } from './format.js'
 import { KG_MODES } from './layout.js'
-import { ALL, meta, MODES, stripeTone } from './model.js'
+import { ALL, cardIndicators, cardSubtitle, meta, MODES, SEP, stripeTone } from './model.js'
 import { CardView } from './view.js'
-import { NH, NW } from './sizes.js'
 import { POLL_MS } from './kit/live.js'
 import { $arrange, $board, $minute, $mode, $now, $paused, api, resetToolbar, setPaused, setPref } from './state.js'
 
@@ -38,44 +37,43 @@ export function LiveDuration({ since, suffix = '' }) {
   return h(Fragment, null, dur(now - since) + suffix)
 }
 
-// Card and band sublines: HTML collapses repeated spaces, so fields need a visible separator.
-export const SEP = ' · '
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 // Enter and Space act like a click; stopPropagation keeps the page-level key handler out of it.
 const onActivate = fn => e => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); fn() }
 }
 
-export const Node = ({ t, at, cls, view, onPick }) => {
-  const m = meta(t.s), run = curRun(t), warn = t.f > 0 || t.bk
+export const Node = ({ t, at, size, cls, view, onPick }) => {
+  const m = meta(t.s), run = curRun(t)
   const minute = useValue($minute)
   const silent = run ? Math.floor(staleAge(t, run, minute * 60) / 60) : 0
-  const show = id => view.fields.includes(id)
-  const sub = [show('id') && t.id, show('assignee') && t.a, show('model') && t.m && t.m.replace('claude-', '')].filter(Boolean).join(SEP)
+  const available = cardIndicators(t, silent)
+  const badges = available.filter(b => view.indicators.includes(b.id))
+  const sub = cardSubtitle(t, view.fields)
   return h('div', {
     className: `kg-node${run ? ' live' : ''}${cls}`,
-    style: { transform: `translate(${at[0]}px,${at[1]}px)`, width: NW, height: NH },
+    style: { transform: `translate(${at[0]}px,${at[1]}px)`, width: size[0], height: size[1] },
     title: t.t,
     role: 'button',
     tabIndex: 0,
-    'aria-label': `${t.t}, ${t.s}${t.p > 0 ? `, priority ${t.p}` : ''}${view.color === 'assignee' && t.a ? `, ${t.a}` : ''}${silent ? `, no heartbeat for ${silent} min` : ''}`,
+    'aria-label': [t.t, t.s, ...available.map(b => b.label), sub].filter(Boolean).join(', '),
     'data-k': t.k,
     'data-id': t.id,
+    'data-density': view.density,
     onClick: e => { e.stopPropagation(); onPick(t.k) },
     onKeyDown: onActivate(() => onPick(t.k))
   },
     h('div', { className: 'kg-stripe', style: { background: stripeTone(t, view.color, view.maxP) } }),
     run ? h(Arc, { hb: run.hb || t.hb }) : null,
     h('div', { className: 'kg-t' },
-      h(Codicon, { name: m.icon, style: { color: m.tone }, spinning: !!run }),
+      h('span', { className: 'kg-status-icon', title: `Status: ${t.s}`, 'aria-hidden': true },
+        h(Codicon, { name: m.icon, style: { color: m.tone }, spinning: !!run })),
       h('span', { className: 'kg-tt' }, t.t),
-      t.p > 0 || warn || silent ? h('span', { className: 'kg-flags' },
-        silent ? h('span', { className: 'kg-stale', title: `No heartbeat for ${silent} min` }, h(Codicon, { name: 'watch', style: { color: TONE.yellow } }), `stale ${silent}m`) : null,
-        t.p > 0 ? h('span', { className: 'kg-pri', title: `Priority ${t.p}`, style: { color: TONE.yellow } }, h(Codicon, { name: 'arrow-up' }), t.p) : null,
-        warn ? h('span', { title: [t.bk && `Blocked: ${t.bk}`, t.f > 0 && `${t.f} failed run${t.f > 1 ? 's' : ''}`].filter(Boolean).join('. '), style: { display: 'inline-flex' } },
-          h(Codicon, { name: 'warning', style: { color: TONE.red } })) : null) : null),
-    view.density === 'compact' || !(run || sub) ? null : h('div', { className: 'kg-s', style: run ? { color: TONE.green } : null },
-      run ? h(Fragment, null, 'running ', h(LiveDuration, { since: run.a }), t.a && show('assignee') ? `${SEP}${t.a}` : '') : sub))
+      badges.length ? h('span', { className: 'kg-flags', 'aria-hidden': true }, ...badges.map(b =>
+        h('span', { key: b.id, 'data-indicator': b.id, title: b.label }, h(Codicon, { name: b.icon, style: { color: b.tone } })))) : null),
+    view.density === 'comfortable' && (run || sub) ? h('div', { className: 'kg-s', title: sub || undefined },
+      run ? h('span', { style: { color: TONE.green } }, 'running ', h(LiveDuration, { since: run.a })) : null,
+      run && sub ? SEP : '', sub) : null)
 }
 
 export function Row({ t, onPick }) {
@@ -172,8 +170,8 @@ export function Toolbar({ boards, search, setSearch, onFit, onZoom, failed }) {
       h(SelectContent, null,
         h(SelectItem, { value: ALL }, 'All boards'),
         ...(boards || []).map(b => h(SelectItem, { key: b.slug, value: b.slug }, b.name)))),
-    h(Select, { value: arrange, onValueChange: v => { $arrange.set(v); api?.storage.set('arrange', v) } },
-      h(SelectTrigger, { style: { width: 150 }, 'aria-label': 'Arrange' }, h(SelectValue, null)),
+    h(Select, { value: arrange, onValueChange: v => setPref('arrange', v) },
+      h(SelectTrigger, { className: 'kg-arrange', 'aria-label': 'Arrange', 'data-arrange': arrange }, h(SelectValue, null)),
       h(SelectContent, null, ...KG_MODES.map(([id, label]) => h(SelectItem, { key: id, value: id }, label)))),
     h('span', { className: 'kg-sp' }),
     // Status and zoom wrap as one group, so a narrow window never strands a lone button on row two.
@@ -189,7 +187,8 @@ export function Toolbar({ boards, search, setSearch, onFit, onZoom, failed }) {
     h(Tip, { label: 'Zoom out (-)' }, h(Button, { size: 'icon-xs', variant: 'ghost', onClick: () => onZoom(0.8), 'aria-label': 'Zoom out' }, h(Codicon, { name: 'zoom-out' }))),
     h(Tip, { label: 'Fit (0)' }, h(Button, { size: 'icon-xs', variant: 'ghost', onClick: onFit, 'aria-label': 'Fit' }, h(Codicon, { name: 'screen-full' }))),
     h(Tip, { label: 'Zoom in (+)' }, h(Button, { size: 'icon-xs', variant: 'ghost', onClick: () => onZoom(1.25), 'aria-label': 'Zoom in' }, h(Codicon, { name: 'zoom-in' }))),
-    h(Tip, { label: 'Reset mode, board and arrange to the defaults' }, h(Button, { size: 'icon-xs', variant: 'ghost', onClick: resetToolbar, 'aria-label': 'Reset toolbar to defaults' }, h(Codicon, { name: 'discard' })))))
+    h(Tip, { label: 'Reset graph and card preferences to defaults' }, h(Button, { size: 'icon-xs', variant: 'ghost', onClick: resetToolbar, 'aria-label': 'Reset toolbar to defaults' }, h(Codicon, { name: 'discard' })))),
+    arrange.startsWith('lanes-') ? h('div', { className: 'kg-lane-note' }, 'Dependency depth increases left to right. Dashed arrows cross lanes.') : null)
 }
 
 // Status filters (icon and count, the name is in the tooltip) and the status line.

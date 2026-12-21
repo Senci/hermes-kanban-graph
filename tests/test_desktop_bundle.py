@@ -38,14 +38,6 @@ class CardTitleTest(unittest.TestCase):
         self.assertTrue(has(r"title: t\.t,\s+role: \"button\""))
 
 
-class PriorityBadgeTest(unittest.TestCase):
-    def test_badge_shows_only_above_zero_and_names_the_value(self) -> None:
-        self.assertTrue(has(r"t\.p > 0 \? h\d*\(\"span\", \{ className: \"kg-pri\", title: `Priority \$\{t\.p\}`, style: \{ color: TONE\.yellow \} \}, h\d*\(Codicon\d*, \{ name: \"arrow-up\" \}\), t\.p\)"))
-
-    def test_card_accessible_name_carries_priority(self) -> None:
-        self.assertTrue(has(r'"aria-label": `\$\{t\.t\}, \$\{t\.s\}\$\{t\.p > 0 \? `, priority \$\{t\.p\}` : ""\}'))
-
-
 class ResetToolbarTest(unittest.TestCase):
     def test_reset_covers_every_remembered_key(self) -> None:
         keys = set(re.findall(r"(\w+): \$\w+", block(r"var PREFS = \{([^}]*)\}")))
@@ -59,8 +51,10 @@ class ResetToolbarTest(unittest.TestCase):
 
 
 class CardViewTest(unittest.TestCase):
-    def test_compact_density_drops_the_subtitle_only(self) -> None:
-        self.assertTrue(has(r'view\.density === "compact" \|\| !\(run \|\| sub\) \? null : h\d*\(\s*"div",\s*\{ className: "kg-s"'))
+    def test_condensed_title_has_single_line_ellipsis(self) -> None:
+        css = rule('.kg-node[data-density="condensed"] .kg-tt')
+        self.assertIn('white-space:nowrap', css)
+        self.assertIn('text-overflow:ellipsis', css)
 
     def test_card_view_trigger_is_labelled(self) -> None:
         self.assertTrue(has(r"\"aria-label\": \"Card view\""))
@@ -106,11 +100,6 @@ class PauseTest(unittest.TestCase):
 
 
 class StaleRunTest(unittest.TestCase):
-    def test_flag_is_icon_plus_text_and_in_the_accessible_name(self) -> None:
-        self.assertTrue(has(r"`stale \$\{silent\}m`"))
-        self.assertTrue(has(r'name: "watch"'))
-        self.assertTrue(has(r"no heartbeat for \$\{silent\} min"))
-
     def test_hook_is_called_unconditionally(self) -> None:
         self.assertTrue(has(r"const minute = useValue\d*\(\$minute\);\n\s+const silent = run \?"))
 

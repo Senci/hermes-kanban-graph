@@ -16,11 +16,12 @@ export const $arrange = atom(DEFAULTS.arrange)
 export const $density = atom(DEFAULTS.density)
 export const $fields = atom(DEFAULTS.fields)
 export const $color = atom(DEFAULTS.color)
+export const $indicators = atom(DEFAULTS.indicators)
 // Not remembered: a freeze that outlives the page would look like a broken graph.
 export const $paused = atom(false)
 
 // Every remembered choice, by storage key.
-const PREFS = { mode: $mode, board: $board, arrange: $arrange, density: $density, fields: $fields, color: $color }
+const PREFS = { mode: $mode, board: $board, arrange: $arrange, density: $density, fields: $fields, color: $color, indicators: $indicators }
 
 const prefKey = (key, scope = readBackendScope()) => key === 'board' && scope
   ? `board:${JSON.stringify([scope.connection, scope.profile])}` : key

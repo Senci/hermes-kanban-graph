@@ -46,11 +46,11 @@ export function useViewport(stageRef, worldRef, onScale, { prefix, animMs = 350,
     animate(true)
     apply()
   }, [apply, animate])
-  const centerOn = useCallback((x, y, rightPad) => {
+  const centerOn = useCallback((x, y, rightPad, cardWidth) => {
     const r = stageRef.current?.getBoundingClientRect()
     if (!r) return
     const c = v.current
-    c.s = Math.max(c.s, 0.9)
+    c.s = Math.min(Math.max(c.s, 0.9), Math.max(0.1, (r.width - rightPad - 16) / cardWidth))
     c.x = (r.width - rightPad) / 2 - x * c.s
     c.y = r.height / 2 - y * c.s
     animate(true)

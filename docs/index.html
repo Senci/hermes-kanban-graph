@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en" id="top">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Install and use Kanban Graph, the live, read-only dependency view for Hermes Desktop.">
+  <title>Kanban Graph for Hermes — User Guide</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111817; --surface: #182321; --ink: #edf3ee; --muted: #b0c1ba;
+      --line: #394d47; --accent: #a9e3be; --dark: #14251b;
+      --mono: ui-monospace, "Cascadia Mono", monospace;
+      font: 100%/1.6 "Segoe UI", "Helvetica Neue", sans-serif;
+      background: var(--bg); color: var(--ink);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:hover { color: var(--ink); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    p, h1, h2, h3, figure, dl, dd { margin: 0; }
+    p { max-inline-size: 68ch; text-wrap: pretty; }
+    strong { color: var(--ink); }
+    [hidden] { display: none !important; }
+    .skip { position: absolute; inset: .5rem auto auto .5rem; transform: translateY(-150%); }
+    .skip:focus { transform: none; z-index: 1; }
+    .wrap { inline-size: min(100% - 2 * clamp(1rem, 5vw, 4rem), 76rem); margin-inline: auto; }
+    .site-head { border-block-end: 1px solid var(--line); }
+    .head-inner, .foot-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem 1.5rem; padding-block: .6rem; }
+    .brand { display: inline-flex; gap: .65rem; align-items: center; font-weight: 700; }
+    .brand svg { color: var(--accent); }
+    .site-head a, footer a { display: inline-flex; align-items: center; min-block-size: 44px; text-decoration: none; }
+    .site-head a:hover, footer a:hover { text-decoration: underline; }
+    .site-head nav { display: flex; flex-wrap: wrap; gap: 0 clamp(.9rem, 3vw, 1.7rem); font-size: .9rem; }
+    .hero { display: grid; grid-template-columns: minmax(0, .74fr) minmax(0, 1.26fr); gap: clamp(1.7rem, 5vw, 4.5rem); align-items: center; padding-block: clamp(2.4rem, 8vw, 7rem); }
+    .eyebrow, figcaption, .stamp { font: .76rem/1.55 var(--mono); }
+    .eyebrow { color: var(--accent); letter-spacing: .12em; text-transform: uppercase; margin-block-end: .7rem; }
+    h1, h2 { font-family: Georgia, "Times New Roman", serif; font-weight: 400; line-height: 1.03; }
+    h1 { font-size: clamp(3.2rem, 6vw, 6.35rem); letter-spacing: -.062em; text-wrap: balance; }
+    h2 { font-size: clamp(2.2rem, 4.7vw, 4.1rem); letter-spacing: -.045em; }
+    h3 { font-size: 1.08rem; line-height: 1.35; }
+    .lede { color: var(--muted); font-size: clamp(1rem, 1.65vw, 1.22rem); margin-block: 1.2rem 1.65rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+    .button { display: inline-flex; justify-content: center; align-items: center; min-block-size: 44px; padding: .5rem .95rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--surface); color: var(--ink); font: inherit; font-weight: 650; text-decoration: none; cursor: pointer; }
+    .button:hover { border-color: var(--accent); color: var(--accent); }
+    .button.primary { background: var(--accent); border-color: var(--accent); color: var(--dark); }
+    .button.primary:hover { background: var(--ink); border-color: var(--ink); }
+    .stamp { margin-block-start: 1.15rem; color: var(--muted); }
+    .capture { display: block; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface); overflow: clip; }
+    .capture:hover { border-color: var(--accent); }
+    img { display: block; inline-size: 100%; block-size: auto; }
+    figcaption { color: var(--muted); margin-block-start: .65rem; }
+    .chapter { display: grid; grid-template-columns: minmax(0, .72fr) minmax(0, 1.28fr); gap: clamp(1.25rem, 5vw, 4.5rem); padding-block: clamp(2rem, 6vw, 5rem); border-block-start: 1px solid var(--line); }
+    .chapter > *, .hero > * { min-inline-size: 0; }
+    .stack > * + * { margin-block-start: 1rem; }
+    .stack p, .steps p, dd { color: var(--muted); }
+    .steps { list-style: none; padding: 0; margin: 0; counter-reset: step; }
+    .steps li { position: relative; counter-increment: step; padding-inline-start: 2.45rem; }
+    .steps li::before { content: counter(step, decimal-leading-zero); position: absolute; inset: .15rem auto auto 0; color: var(--accent); font: .85rem/1.55 var(--mono); }
+    .steps li + li { border-block-start: 1px solid var(--line); margin-block-start: 1.15rem; padding-block-start: 1.15rem; }
+    .steps li + li::before { inset-block-start: 1.3rem; }
+    .steps p { margin-block-start: .3rem; }
+    .cmd { background: var(--surface); border: 1px solid var(--line); border-radius: .45rem; padding: .75rem; min-inline-size: 0; }
+    pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    code, kbd { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; }
+    .cmd-tools { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+    .cmd-tools:has(button:not([hidden])) { margin-block-start: .6rem; }
+    .cmd-tools .button { font-size: .83rem; }
+    .cmd-tools [role="status"] { color: var(--muted); font-size: .85rem; }
+    .rows > div { display: grid; grid-template-columns: minmax(7.5rem, .45fr) minmax(0, 1fr); gap: .25rem 1rem; border-block-start: 1px solid var(--line); padding-block: .65rem; }
+    .rows > div:last-child { border-block-end: 1px solid var(--line); }
+    dt { font-weight: 700; }
+    kbd { color: var(--ink); border: 1px solid var(--line); border-radius: .28rem; padding: .1rem .28rem; }
+    details { border-block-start: 1px solid var(--line); }
+    details:last-child { border-block-end: 1px solid var(--line); }
+    summary { cursor: pointer; color: var(--accent); padding-block: .7rem; min-block-size: 44px; font-weight: 650; }
+    details p { padding-block-end: .9rem; }
+    footer { border-block-start: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+    footer .foot-inner { padding-block: .9rem; }
+    @media (max-width: 52rem) { .hero, .chapter { grid-template-columns: minmax(0, 1fr); } .hero h1 { text-wrap: initial; } }
+    @media (max-width: 31rem) { .rows > div { grid-template-columns: minmax(0, 1fr); } .head-inner nav { inline-size: 100%; } .steps li { padding-inline-start: 1.8rem; } }
+  </style>
+</head>
+<body>
+  <a class="button skip" href="#guide">Skip to guide</a>
+  <header class="site-head">
+    <div class="wrap head-inner">
+      <a class="brand" href="#top">
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 12h4m0-7v14m0-14h4m-4 14h4"/><rect x="2" y="9" width="6" height="6" rx="1"/><rect x="16" y="2" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/></svg>
+        Kanban Graph
+      </a>
+      <nav aria-label="Guide sections">
+        <a href="#install">Install</a>
+        <a href="#read">Graph</a>
+        <a href="#layouts">Layouts</a>
+        <a href="#shortcuts">Find &amp; share</a>
+        <a href="#help">Help</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap" id="guide" tabindex="-1">
+    <section class="hero" aria-labelledby="title">
+      <div>
+        <p class="eyebrow">A plugin for Hermes Desktop</p>
+        <h1 id="title">See what’s blocking what.</h1>
+        <p class="lede">Follow dependencies across your Kanban boards, see what’s running, and inspect failures without leaving Hermes Desktop. Kanban Graph reads your boards; it never edits them.</p>
+        <div class="actions">
+          <a class="button primary" href="#install">Install and enable</a>
+          <a class="button" href="https://github.com/Senci/hermes-kanban-graph">View on GitHub ↗</a>
+        </div>
+        <p class="stamp">Requires Hermes Agent v1.0.8+ and Hermes Desktop</p>
+      </div>
+      <figure>
+        <a class="capture" href="assets/overview.png"><img src="assets/overview.png" alt="The Kanban Graph dependency view in light and dark Hermes Desktop themes"></a>
+        <figcaption>Kanban Graph in light and dark · Demo boards</figcaption>
+      </figure>
+    </section>
+
+    <section class="chapter" id="install" aria-labelledby="install-title">
+      <div><p class="eyebrow">01 / Setup</p><h2 id="install-title">Install and enable.</h2></div>
+      <ol class="steps">
+        <li class="stack">
+          <h3>Install the backend plugin</h3>
+          <p>In a terminal for the Hermes backend and profile you want to view, install and check that the plugin is listed. If that backend was already running, restart it to load the graph routes.</p>
+          <div class="cmd">
+            <pre><code id="install-command">hermes plugins install Senci/hermes-kanban-graph --enable
+hermes plugins list</code></pre>
+            <div class="cmd-tools"><button class="button" type="button" data-copy="install-command" hidden>Copy commands</button><span role="status"></span></div>
+          </div>
+        </li>
+        <li>
+          <h3>Switch on the Desktop plugin</h3>
+          <p>In Hermes Desktop, open <strong>Capabilities → Plugins</strong> and enable <strong>Kanban Graph</strong>. The Desktop switch is separate from the backend’s <code>--enable</code> flag. If the sidebar entry doesn’t appear, open the command palette with <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>Cmd</kbd>+<kbd>K</kbd> on macOS) and run <strong>Reload desktop plugins</strong>.</p>
+        </li>
+        <li>
+          <h3>Open the graph</h3>
+          <p>Choose <strong>Kanban graph</strong> in the sidebar, or run <strong>Open kanban graph</strong> from the palette. Nothing running yet? Switch to <strong>Open</strong> to see unfinished tasks.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="chapter" id="read" aria-labelledby="read-title">
+      <div><p class="eyebrow">02 / First use</p><h2 id="read-title">Read the graph.</h2></div>
+      <div class="stack">
+        <p>Each board has its own band. Cards are tasks, and arrows point from a prerequisite to the task that depends on it. Use <strong>Board</strong> to show one board or all boards in the current Hermes scope.</p>
+        <dl class="rows">
+          <div><dt>Running + lineage</dt><dd>Running tasks plus their upstream prerequisites and downstream dependents. This is the default.</dd></div>
+          <div><dt>Open</dt><dd>Unfinished work, even if nothing is running.</dd></div>
+          <div><dt>All</dt><dd>Includes completed work. Switch here if a dependency is outside the current mode.</dd></div>
+        </dl>
+        <h3>Select a card to follow its lineage</h3>
+        <p>The selected task and its lineage stay bright while unrelated cards fade. In the inspector, choose an upstream or downstream task to jump to it.</p>
+        <p>The inspector shows task details and, when available, run history, the last failure, the result, the task body, and recent tool calls from the active worker.</p>
+      </div>
+    </section>
+
+    <section class="chapter" id="layouts" aria-labelledby="layouts-title">
+      <div><p class="eyebrow">03 / Arrangement</p><h2 id="layouts-title">Group work into lanes.</h2></div>
+      <div class="stack">
+        <p>Use <strong>Arrange</strong> to change how the graph is laid out. Choose lanes by <strong>assignee</strong> to see who owns each step, or by <strong>status</strong> to see where work is piling up. Lanes share the same dependency stages across each board: follow an arrow across rows to see a handoff without losing your place in the sequence.</p>
+        <figure>
+          <a class="capture" href="assets/lanes.png"><img src="assets/lanes.png" alt="Assignee and status swimlanes with arrows connecting tasks across lanes" loading="lazy"></a>
+          <figcaption>Assignee and status lanes · Demo boards</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="chapter" id="cards" aria-labelledby="cards-title">
+      <div><p class="eyebrow">04 / Card view</p><h2 id="cards-title">Choose what cards show.</h2></div>
+      <div class="stack">
+        <p>Open <strong>Card view</strong> in the toolbar to adjust card density and indicators. Changing a card’s appearance doesn’t change the task or its dependencies.</p>
+        <dl class="rows">
+          <div><dt>Comfortable</dt><dd>Keep a subtitle line for details such as task ID, assignee, and model.</dd></div>
+          <div><dt>Compact</dt><dd>Hide the subtitle to scan titles faster.</dd></div>
+          <div><dt>Condensed</dt><dd>Use the most space-efficient cards to fit more of the graph on screen.</dd></div>
+        </dl>
+        <p>Toggle badges for <strong>Priority</strong>, <strong>Blocked</strong>, <strong>Failed runs</strong>, and <strong>Stale heartbeat</strong>. Separately, color the card stripe by status, priority, or assignee.</p>
+        <figure>
+          <a class="capture" href="assets/card-view.png"><img src="assets/card-view.png" alt="The Card view settings open beside the graph with Condensed density selected" loading="lazy"></a>
+          <figcaption>Card view settings and Condensed cards · Demo boards</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="chapter" id="shortcuts" aria-labelledby="shortcuts-title">
+      <div><p class="eyebrow">05 / Find and share</p><h2 id="shortcuts-title">Get back to a task.</h2></div>
+      <div class="stack">
+        <dl class="rows">
+          <div><dt><kbd>/</kbd></dt><dd>Focus search. Find a task by ID, title or assignee.</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Clear the selection, or clear search when the search field has focus.</dd></div>
+          <div><dt><kbd>0</kbd></dt><dd>Fit the graph to the view.</dd></div>
+          <div><dt><kbd>+</kbd> / <kbd>-</kbd></dt><dd>Zoom in or out. You can also use the wheel to zoom and drag to pan.</dd></div>
+        </dl>
+        <p>Use the status chips to hide or show tasks by status; <kbd>Shift</kbd>+click isolates that status. The toolbar’s pause control stops automatic refreshes until you resume.</p>
+        <h3>Link to a task in Desktop</h3>
+        <div class="cmd"><pre><code>hermes://open/kanban-graph?task=demo-board/t_example&amp;mode=open</code></pre></div>
+        <p>Replace <code>demo-board/t_example</code> with the board slug and task ID. A link opens a view; it doesn’t include task contents or grant access. The recipient needs Kanban Graph enabled and access to the matching board. See the <a href="https://github.com/Senci/hermes-kanban-graph/blob/main/docs/reference/deep-link.md">deep-link reference</a> for URL parameters.</p>
+        <p>Need to share without Desktop? <a href="https://github.com/Senci/hermes-kanban-graph/blob/main/docs/how-to/snapshot.md">Export a static HTML snapshot</a>. A snapshot embeds task data; share it only with people allowed to see the board.</p>
+      </div>
+    </section>
+
+    <section class="chapter" id="help" aria-labelledby="help-title">
+      <div><p class="eyebrow">06 / Troubleshooting</p><h2 id="help-title">If the graph doesn’t open.</h2></div>
+      <div>
+        <details>
+          <summary>The sidebar entry is missing, or a link only shows a loader</summary>
+          <p>Enable <strong>Kanban Graph</strong> under <strong>Capabilities → Plugins</strong>, then run <strong>Reload desktop plugins</strong> from the command palette. Installing the backend alone doesn’t switch on the Desktop page.</p>
+        </details>
+        <details>
+          <summary>The backend is unreachable, or I see the wrong boards</summary>
+          <p>The graph follows the focused agent’s connection and profile. For a remote connection, install and enable the plugin in the target Hermes environment, then restart that backend. A local installation doesn’t enable a remote backend. To read local boards, switch to <strong>This device</strong> and focus the intended agent.</p>
+        </details>
+        <details>
+          <summary>A link belongs to a different backend</summary>
+          <p>Focus the connection and profile the link came from. To ignore the link and view your current agent’s boards instead, choose <strong>Open focused graph</strong>.</p>
+        </details>
+        <details>
+          <summary>The graph is empty</summary>
+          <p><strong>Running + lineage</strong> is empty when nothing is running. Switch to <strong>Open</strong> or <strong>All</strong>, then check the board filter, search text, and status chips.</p>
+        </details>
+        <details>
+          <summary>What do “polling” and “paused” mean?</summary>
+          <p><strong>Polling</strong> means the graph is checking for updates automatically. <strong>Paused</strong> means automatic updates are stopped until you resume them.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap foot-inner">
+      <span>Kanban Graph for Hermes · All screenshots use synthetic data.</span>
+      <a href="#top">Back to top ↑</a>
+    </div>
+  </footer>
+  <script>
+    for (const control of document.querySelectorAll('[data-copy]')) {
+      control.hidden = false;
+      control.addEventListener('click', async () => {
+        const source = document.getElementById(control.dataset.copy);
+        const status = control.parentElement.querySelector('[role="status"]');
+        try {
+          await navigator.clipboard.writeText(source.textContent);
+          status.textContent = 'Copied.';
+        } catch {
+          const selection = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(source);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          status.textContent = 'Commands selected. Use your system copy shortcut.';
+        }
+      });
+    }
+    for (const image of document.querySelectorAll('.capture img')) {
+      const hideMissing = () => { image.parentElement.hidden = true; };
+      image.addEventListener('error', hideMissing);
+      if (image.complete && !image.naturalWidth) hideMissing();
+    }
+  </script>
+</body>
+</html>

@@ -5,6 +5,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import './layout-variable.test.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -57,4 +58,4 @@ for (const file of files) {
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${file.split('/').pop()} ${mode}: cards=${cards.length} drawn=${lay.links.length} implied=${lay.implied} outside=${outside} cardHits=${cardHits} bandHits=${bandHits} lost=${lost} sharedTips=${sharedTips}`)
   }
 }
-process.exit(failed ? 1 : 0)
+if (failed) process.exitCode = 1

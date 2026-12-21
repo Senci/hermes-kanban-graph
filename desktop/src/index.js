@@ -22,10 +22,10 @@ import './layout-end.js'
 
 import { CSS } from './css.js'
 import { observeBackendFocus } from './kit/live.js'
-import { COLOR_BYS, DEFAULTS, DENSITIES, ID, PATH, SUBTITLE_FIELDS } from './model.js'
+import { COLOR_BYS, DEFAULTS, DENSITIES, ID, normalizeIndicators, PATH, SUBTITLE_FIELDS } from './model.js'
 import { GraphPage } from './page.js'
 import { route } from './route.js'
-import { $arrange, $color, $density, $fields, $minute, $mode, $now, $paused, setApi } from './state.js'
+import { $arrange, $color, $density, $fields, $indicators, $minute, $mode, $now, $paused, setApi } from './state.js'
 
 export default {
   id: ID,
@@ -39,6 +39,7 @@ export default {
     $color.set(COLOR_BYS.some(c => c.id === ctx.storage.get('color')) ? ctx.storage.get('color') : DEFAULTS.color)
     const fields = ctx.storage.get('fields', null)
     $fields.set(Array.isArray(fields) ? SUBTITLE_FIELDS.map(f => f.id).filter(id => fields.includes(id)) : DEFAULTS.fields)
+    $indicators.set(normalizeIndicators(ctx.storage.get('indicators', null)))
 
     const unmountStyle = mountStyle(ID, CSS)
     const stopBackendFocus = observeBackendFocus()

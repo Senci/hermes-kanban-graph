@@ -28,6 +28,31 @@ function mountStyle(id, css) {
 // desktop/src/sizes.js
 var NW = 240;
 var NH = 58;
+var TITLE_FONT = "600 12.5px";
+var SUBTITLE_FONT = "400 11px";
+var INSET_X = 28;
+var STATUS = 22;
+var INDICATOR = 18;
+var INDICATORS_GAP = 2;
+var DENSITY = {
+  comfortable: { min: 116, max: 336, chrome: 18, lines: 2, subtitle: true },
+  compact: { min: 108, max: 308, chrome: 14, lines: 2 },
+  condensed: { min: 104, max: 284, chrome: 8, lines: 1 }
+};
+var approximate = (text, kind) => [...text].length * (kind === "subtitle" ? 6 : 7);
+var normalize = (text) => String(text ?? "").trim().replace(/\s+/gu, " ");
+function cardSize({ title, subtitle, density, icons = 0 }, measure = approximate) {
+  const { min, max, chrome, lines, subtitle: showSubtitle } = DENSITY[density] || DENSITY.comfortable;
+  const sub = showSubtitle ? normalize(subtitle) : "";
+  const fixed = INSET_X + STATUS + (icons ? icons * INDICATOR + INDICATORS_GAP : 0);
+  const titleWidth = Math.ceil(measure(normalize(title), "title"));
+  const w = Math.min(max, Math.max(min, fixed + titleWidth, INSET_X + Math.ceil(measure(sub, "subtitle"))));
+  const titleLines = lines > 1 && titleWidth > w - fixed ? 2 : 1;
+  return [w, chrome + titleLines * 17 + (sub ? 18 : 0)];
+}
+function cardCenter(at, size) {
+  return [at[0] + size[0] / 2, at[1] + size[1] / 2];
+}
 
 // desktop/src/layout-start.js
 // kg:layout-start @preserve
@@ -41,12 +66,40 @@ var BAND_GAP = 90;
 var BAND_HEAD = 72;
 var BAND_MIN_W = 600;
 var GRID_COLS = 5;
+var LANE_LABEL_W = 176;
+var LANE_PAD = 14;
+var LANE_GAP = 12;
 var HEAD_TOP = 12;
 var HEAD_FS_MAX = Math.floor((BAND_HEAD + 8 - HEAD_TOP - 8) / (1.2 + 0.62 * 1.2));
 var dagHeadFont = (scale) => Math.min(HEAD_FS_MAX, Math.max(15, 13 / scale));
 var ORDER_SWEEPS = 4;
 var PLACE_SWEEPS = 4;
-function dagLayers(nodes, parents, children, ord) {
+var dagSize = (sz, cardSizes, k) => {
+  const [w, h6] = cardSizes?.get(k) || [];
+  return [Number.isFinite(w) && w > 0 ? w : sz.NW, Number.isFinite(h6) && h6 > 0 ? h6 : sz.NH];
+};
+function dagOffsets(lengths, gap) {
+  let end2 = 0;
+  const starts = lengths.map((length) => {
+    const start = end2;
+    end2 += length + gap;
+    return start;
+  });
+  return { starts, extent: lengths.length ? end2 - gap : 0 };
+}
+function dagTiles(ids, cell, gapX, size, xy, x, y) {
+  const widths = [], heights = [];
+  const cells = ids.map((k, i) => {
+    const [col, row] = cell(i), [w, h6] = size(k);
+    widths[col] = Math.max(widths[col] || 0, w);
+    heights[row] = Math.max(heights[row] || 0, h6);
+    return [k, col, row];
+  });
+  const xs = dagOffsets(widths, gapX), ys = dagOffsets(heights, GAP_Y);
+  for (const [k, col, row] of cells) xy.set(k, [x + xs.starts[col], y + ys.starts[row]]);
+  return { w: xs.extent, h: ys.extent };
+}
+function dagLayers(nodes, parents, children, ord, tighten = true) {
   const indeg = new Map(nodes.map((n) => [n, parents.get(n).length]));
   const depth = new Map(nodes.map((n) => [n, 0]));
   const topo = nodes.filter((n) => !indeg.get(n)).sort((a, b) => ord.get(a) - ord.get(b));
@@ -57,7 +110,7 @@ function dagLayers(nodes, parents, children, ord) {
       if (!indeg.get(c)) topo.push(c);
     }
   }
-  for (let i = topo.length - 1; i >= 0; i--) {
+  for (let i = topo.length - 1; tighten && i >= 0; i--) {
     const kids = children.get(topo[i]);
     if (kids.length) depth.set(topo[i], Math.min(...kids.map((c) => depth.get(c))) - 1);
   }
@@ -107,17 +160,60 @@ function dagGridShape(n, aspect, gapX, sz) {
   const cw = NW2 + gapX, ch = NH2 + GAP_Y;
   return [Math.max(1, Math.min(n, Math.round(Math.sqrt(n * aspect * ch / cw)))), cw, ch];
 }
-function dagBoard(tasks, links, rank, ord, mode, sz) {
+function dagLanes(tasks, links, rank, ord, mode, size) {
+  const ids = tasks.map((t) => t.k), byStatus = mode === "lanes-status";
+  const parents = new Map(ids.map((k) => [k, []])), children = new Map(ids.map((k) => [k, []]));
+  for (const [p, c] of links) {
+    parents.get(c).push(p);
+    children.get(p).push(c);
+  }
+  const depth = dagLayers(ids, parents, children, ord, false);
+  const groups = /* @__PURE__ */ new Map(), widths = [];
+  for (const t of tasks) {
+    const group = byStatus ? rank.has(t.s) ? t.s : null : t.a?.trim() || null;
+    if (!groups.has(group)) groups.set(group, { cells: /* @__PURE__ */ new Map(), count: 0 });
+    const lane = groups.get(group), col = depth.get(t.k), [w2, h6] = size(t.k);
+    if (!lane.cells.has(col)) lane.cells.set(col, []);
+    lane.cells.get(col).push([t.k, h6]);
+    lane.count++;
+    widths[col] = Math.max(widths[col] || 0, w2);
+  }
+  const columns = dagOffsets(widths, GAP_X), xy = /* @__PURE__ */ new Map(), lanes = [], laneByTask = /* @__PURE__ */ new Map(), exitByTask = /* @__PURE__ */ new Map();
+  const w = Math.max(BAND_MIN_W, LANE_LABEL_W + columns.extent + LANE_PAD);
+  const compare = (a, b) => a === null ? 1 : b === null ? -1 : byStatus ? rank.get(a) - rank.get(b) : a.localeCompare(b);
+  let y = BAND_HEAD;
+  for (const group of [...groups.keys()].sort(compare)) {
+    const { cells, count } = groups.get(group);
+    const key = JSON.stringify([tasks[0].b, mode, group]);
+    let h6 = 2 * LANE_PAD;
+    for (const [col, stack] of cells) {
+      let cy = LANE_PAD;
+      for (const [k, height] of stack) {
+        xy.set(k, [LANE_LABEL_W + columns.starts[col], y + cy]);
+        laneByTask.set(k, key);
+        exitByTask.set(k, LANE_LABEL_W + columns.starts[col] + widths[col] + GAP_X / 2);
+        cy += height + GAP_Y;
+      }
+      h6 = Math.max(h6, cy - GAP_Y + LANE_PAD);
+    }
+    const label = byStatus ? group ? group[0].toUpperCase() + group.slice(1) : "Unknown status" : group || "Unassigned";
+    lanes.push({ key, label, x: 0, y, w, h: h6, count });
+    y += h6 + LANE_GAP;
+  }
+  return { xy, w, h: y - LANE_GAP, lanes, laneByTask, exitByTask };
+}
+function dagBoard(tasks, links, rank, ord, mode, sz, cardSizes) {
   const { NW: NW2, NH: NH2 } = sz;
+  const size = (k) => dagSize(sz, cardSizes, k);
+  if (mode === "lanes-assignee" || mode === "lanes-status") return dagLanes(tasks, links, rank, ord, mode, size);
   const xy = /* @__PURE__ */ new Map();
   const status = new Map(tasks.map((t) => [t.k, t.s]));
   const byStatus = (a, b) => (rank.get(status.get(a)) ?? 99) - (rank.get(status.get(b)) ?? 99) || ord.get(a) - ord.get(b);
   const ids = tasks.map((t) => t.k);
   if (mode === "grid") {
-    const [cols2, cw, ch] = dagGridShape(ids.length, 2.2, GAP_X * 0.3, sz);
-    ids.sort(byStatus).forEach((n, i) => xy.set(n, [i % cols2 * cw, BAND_HEAD + Math.floor(i / cols2) * ch]));
-    const rows = Math.ceil(ids.length / cols2);
-    return { xy, h: BAND_HEAD + rows * ch - GAP_Y, w: Math.max(BAND_MIN_W, cols2 * cw - GAP_X * 0.3) };
+    const [cols2] = dagGridShape(ids.length, 2.2, GAP_X * 0.3, sz);
+    const { w: w2, h: h6 } = dagTiles(ids.sort(byStatus), (i) => [i % cols2, Math.floor(i / cols2)], GAP_X * 0.3, size, xy, 0, BAND_HEAD);
+    return { xy, h: BAND_HEAD + h6, w: Math.max(BAND_MIN_W, w2) };
   }
   if (mode === "status") {
     const parents = new Map(ids.map((k) => [k, []])), children = new Map(ids.map((k) => [k, []]));
@@ -131,12 +227,9 @@ function dagBoard(tasks, links, rank, ord, mode, sz) {
     let x2 = 0, h6 = 0;
     for (const s of cols2) {
       const col = ids.filter((k) => status.get(k) === s).sort((a, b) => depth.get(a) - depth.get(b) || ord.get(a) - ord.get(b));
-      for (let i = 0; i < col.length; i++) {
-        xy.set(col[i], [x2 + Math.floor(i / maxRows) * (NW2 + GAP_Y), BAND_HEAD + i % maxRows * (NH2 + GAP_Y)]);
-      }
-      const sub = Math.ceil(col.length / maxRows);
-      x2 += sub * (NW2 + GAP_Y) - GAP_Y + GAP_X;
-      h6 = Math.max(h6, BAND_HEAD + Math.min(col.length, maxRows) * (NH2 + GAP_Y) - GAP_Y);
+      const tiles = dagTiles(col, (i) => [Math.floor(i / maxRows), i % maxRows], GAP_Y, size, xy, x2, BAND_HEAD);
+      x2 += tiles.w + GAP_X;
+      h6 = Math.max(h6, BAND_HEAD + tiles.h);
     }
     return { xy, h: h6, w: Math.max(BAND_MIN_W, x2 - GAP_X) };
   }
@@ -166,7 +259,30 @@ function dagBoard(tasks, links, rank, ord, mode, sz) {
   let y = BAND_HEAD, x = 0, w = 0, rowH = 0;
   for (const [r, comp] of linked) {
     const d = dagComponent(comp, compLinks.get(r) || [], ord);
-    if (down) {
+    if (cardSizes?.size) {
+      const along = Array(d.layers).fill(0), axis = down ? 1 : 0;
+      let cross = 0;
+      for (const n of comp) {
+        const dims = size(n), col = d.layer.get(n);
+        along[col] = Math.max(along[col], dims[axis]);
+        cross = Math.max(cross, dims[1 - axis]);
+      }
+      const track = dagOffsets(along, down ? GAP_DOWN : GAP_X), gap = down ? GAP_Y * 2 : GAP_Y;
+      let crossEnd = 0;
+      for (const n of comp) {
+        const a = track.starts[d.layer.get(n)], c = d.slot.get(n) * (cross + gap);
+        xy.set(n, down ? [x + c, y + a] : [x + a, y + c]);
+        crossEnd = Math.max(crossEnd, c + size(n)[1 - axis]);
+      }
+      if (down) {
+        w = x + crossEnd;
+        x = w + COMP_GAP * 2;
+        rowH = Math.max(rowH, track.extent);
+      } else {
+        y += crossEnd + COMP_GAP;
+        w = Math.max(w, track.extent);
+      }
+    } else if (down) {
       const sx = NW2 + GAP_Y * 2, cw = d.span * sx - GAP_Y * 2;
       for (const n of comp) xy.set(n, [x + d.slot.get(n) * sx, y + d.layer.get(n) * (NH2 + GAP_DOWN)]);
       x += cw + COMP_GAP * 2;
@@ -182,10 +298,10 @@ function dagBoard(tasks, links, rank, ord, mode, sz) {
   if (linked.length && !single.length) y -= COMP_GAP;
   const cellW = NW2 + GAP_X * 0.3;
   const cols = Math.max(GRID_COLS, Math.floor((w + GAP_X * 0.3) / cellW));
-  single.forEach((n, i) => xy.set(n, [i % cols * cellW, y + Math.floor(i / cols) * (NH2 + GAP_Y)]));
   if (single.length) {
-    y += Math.ceil(single.length / cols) * (NH2 + GAP_Y) - GAP_Y;
-    w = Math.max(w, Math.min(single.length, cols) * cellW - GAP_X * 0.3);
+    const tiles = dagTiles(single, (i) => [i % cols, Math.floor(i / cols)], GAP_X * 0.3, size, xy, 0, y);
+    y += tiles.h;
+    w = Math.max(w, tiles.w);
   }
   return { xy, h: y, w: Math.max(w, BAND_MIN_W) };
 }
@@ -210,18 +326,21 @@ function dagReduce(links) {
 }
 var PORT_DOWN = 22;
 var PORT_FLOW = 11;
-function dagPorts(links, pos, down, sz) {
-  const { NW: NW2, NH: NH2 } = sz;
+var dagVertical = (a, b, down, ah) => down && b[1] >= a[1] + ah;
+function dagPorts(links, pos, down, sz, cardSizes) {
   const out = /* @__PURE__ */ new Map(), inn = /* @__PURE__ */ new Map(), off = /* @__PURE__ */ new Map();
+  const measured = !!cardSizes?.size;
   for (const l of links) {
-    if (!out.has(l[0])) out.set(l[0], []);
-    if (!inn.has(l[1])) inn.set(l[1], []);
-    out.get(l[0]).push(l);
-    inn.get(l[1]).push(l);
+    const axis = (measured ? dagVertical(pos.get(l[0]), pos.get(l[1]), down, dagSize(sz, cardSizes, l[0])[1]) : down) ? 0 : 1;
+    for (const [k, map] of [[l[0], out], [l[1], inn]]) {
+      if (!map.has(k)) map.set(k, [[], []]);
+      map.get(k)[axis].push(l);
+    }
   }
-  const axis = down ? 0 : 1, step = down ? PORT_DOWN : PORT_FLOW, span = (down ? NW2 : NH2) * 0.6;
   const spread = (groups, end2, far) => {
-    for (const ls of groups.values()) {
+    for (const [k, sets] of groups) sets.forEach((ls, axis) => {
+      if (!ls.length) return;
+      const step = axis ? PORT_FLOW : PORT_DOWN, span = dagSize(sz, cardSizes, k)[axis] * 0.6;
       ls.sort((a, b) => pos.get(a[far])[axis] - pos.get(b[far])[axis] || pos.get(a[far])[1 - axis] - pos.get(b[far])[1 - axis]);
       const s = ls.length > 1 ? Math.min(step, span / (ls.length - 1)) : 0;
       ls.forEach((l, i) => {
@@ -229,37 +348,41 @@ function dagPorts(links, pos, down, sz) {
         if (!off.has(key)) off.set(key, [0, 0]);
         off.get(key)[end2] = (i - (ls.length - 1) / 2) * s;
       });
-    }
+    });
   };
   spread(out, 0, 1);
   spread(inn, 1, 0);
   return off;
 }
-function dagEdge(a, b, down, oa, ob, sz) {
-  const { NW: NW2, NH: NH2 } = sz;
-  if (down && b[1] >= a[1] + NH2) {
-    const x1 = a[0] + NW2 / 2 + oa, y12 = a[1] + NH2, x2 = b[0] + NW2 / 2 + ob, y22 = b[1], dy = Math.max(24, (y22 - y12) / 2);
-    return `M${x1},${y12} C${x1},${y12 + dy} ${x2},${y22 - dy} ${x2},${y22}`;
+function dagEdge(a, b, down, oa, ob, sz, from = [sz.NW, sz.NH], to = from, measured = false) {
+  const [aw, ah] = from, [bw, bh] = to;
+  if (dagVertical(a, b, down, ah)) {
+    const x12 = a[0] + aw / 2 + oa, y12 = a[1] + ah, x22 = b[0] + bw / 2 + ob, y22 = b[1], dy = Math.max(24, (y22 - y12) / 2);
+    return `M${x12},${y12} C${x12},${y12 + dy} ${x22},${y22 - dy} ${x22},${y22}`;
   }
-  const y1 = a[1] + NH2 / 2 + (down ? 0 : oa), y2 = b[1] + NH2 / 2 + (down ? 0 : ob);
-  if (b[0] >= a[0] + NW2) {
-    const x1 = a[0] + NW2, x2 = b[0], dx = Math.max(30, (x2 - x1) / 2);
-    return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+  const y1 = a[1] + ah / 2 + (down && !measured ? 0 : oa), y2 = b[1] + bh / 2 + (down && !measured ? 0 : ob);
+  if (b[0] >= a[0] + aw) {
+    const x12 = a[0] + aw, x22 = b[0], dx = Math.max(30, (x22 - x12) / 2);
+    return `M${x12},${y1} C${x12 + dx},${y1} ${x22 - dx},${y2} ${x22},${y2}`;
   }
-  if (b[0] + NW2 <= a[0]) {
-    const x1 = a[0], x2 = b[0] + NW2, dx = Math.max(30, (x1 - x2) / 2);
-    return `M${x1},${y1} C${x1 - dx},${y1} ${x2 + dx},${y2} ${x2},${y2}`;
+  if (b[0] + bw <= a[0]) {
+    const x12 = a[0], x22 = b[0] + bw, dx = Math.max(30, (x12 - x22) / 2);
+    return `M${x12},${y1} C${x12 - dx},${y1} ${x22 + dx},${y2} ${x22},${y2}`;
   }
-  const x = a[0] + NW2, bulge = 28 + Math.min(60, Math.abs(y2 - y1) / 6);
-  return `M${x},${y1} C${x + bulge},${y1} ${x + bulge},${y2} ${x},${y2}`;
+  const x1 = a[0] + aw, x2 = b[0] + bw;
+  const xEnd = measured ? x2 : x1;
+  const bulge = 28 + Math.min(60, Math.abs(y2 - y1) / 6), bend = Math.max(x1, xEnd) + bulge;
+  return `M${x1},${y1} C${bend},${y1} ${bend},${y2} ${xEnd},${y2}`;
 }
 var ARRANGE_MODES = [
   ["flow", "Flow, left to right"],
   ["down", "Flow, top down"],
   ["status", "Columns by status"],
-  ["grid", "Compact grid"]
+  ["grid", "Compact grid"],
+  ["lanes-assignee", "Swimlanes by assignee"],
+  ["lanes-status", "Swimlanes by status"]
 ];
-function dagPlace(g, shown, links, aspect, mode, sz, sameBoardOnly) {
+function dagPlace(g, shown, links, aspect, mode, sz, sameBoardOnly, cardSizes) {
   const rank = new Map(g.statuses.map((s, i) => [s, i]));
   const ord = new Map(g.tasks.map((t, i) => [t.k, i]));
   const board = new Map(g.tasks.map((t) => [t.k, t.b]));
@@ -275,10 +398,10 @@ function dagPlace(g, shown, links, aspect, mode, sz, sameBoardOnly) {
     if (!linksBy.has(b)) linksBy.set(b, []);
     linksBy.get(b).push(l);
   }
-  const placed = g.boards.filter((b) => tasksBy.has(b.slug)).map((b) => ({ b, n: tasksBy.get(b.slug).length, ...dagBoard(tasksBy.get(b.slug), linksBy.get(b.slug) || [], rank, ord, mode, sz) }));
+  const placed = g.boards.filter((b) => tasksBy.has(b.slug)).map((b) => ({ b, n: tasksBy.get(b.slug).length, ...dagBoard(tasksBy.get(b.slug), linksBy.get(b.slug) || [], rank, ord, mode, sz, cardSizes) }));
   const area = placed.reduce((s, p) => s + (p.w + BAND_GAP) * (p.h + BAND_GAP), 0);
   const shelfW = Math.max(Math.sqrt(area * aspect), ...placed.map((p) => p.w));
-  const pos = /* @__PURE__ */ new Map(), bands = [];
+  const pos = /* @__PURE__ */ new Map(), bands = [], lanes = [], laneByTask = /* @__PURE__ */ new Map(), exitByTask = /* @__PURE__ */ new Map();
   let x = 0, y = 0, rowH = 0;
   for (const p of [...placed].sort((a, b) => b.h - a.h)) {
     if (x > 0 && x + p.w > shelfW) {
@@ -288,31 +411,51 @@ function dagPlace(g, shown, links, aspect, mode, sz, sameBoardOnly) {
     }
     for (const [k, [tx, ty]] of p.xy) pos.set(k, [x + tx, y + ty]);
     bands.push({ ...p.b, x, y, w: p.w, h: p.h, shown: p.n });
+    for (const lane of p.lanes || []) lanes.push({ ...lane, x: x + lane.x, y: y + lane.y });
+    if (p.laneByTask) for (const [k, lane] of p.laneByTask) laneByTask.set(k, lane);
+    if (p.exitByTask) for (const [k, exit] of p.exitByTask) exitByTask.set(k, x + exit);
     x += p.w + BAND_GAP;
     rowH = Math.max(rowH, p.h);
   }
-  const down = mode === "down", ports = dagPorts(links, pos, down, sz);
+  const down = mode === "down", ports = dagPorts(links, pos, down, sz, cardSizes);
+  const accurateEdges = !!cardSizes?.size || lanes.length > 0;
+  const laneRects = new Map(lanes.map((lane) => [lane.key, lane]));
   const routes = new Map(links.map(([p, c]) => {
     const key = `${p}>${c}`, [oa, ob] = ports.get(key);
-    return [key, dagEdge(pos.get(p), pos.get(c), down, oa, ob, sz)];
+    const a = pos.get(p), b = pos.get(c), from = dagSize(sz, cardSizes, p), to = dagSize(sz, cardSizes, c);
+    if (board.get(p) === board.get(c) && laneByTask.get(p) !== laneByTask.get(c) && b[0] > a[0] + from[0]) {
+      const source = laneRects.get(laneByTask.get(p)), target = laneRects.get(laneByTask.get(c));
+      const y2 = source.y < target.y ? source.y + source.h + LANE_GAP / 2 : source.y - LANE_GAP / 2;
+      const x1 = exitByTask.get(p), x2 = b[0] - GAP_X / 2;
+      const y1 = a[1] + from[1] / 2 + oa, y22 = b[1] + to[1] / 2 + ob;
+      const points = [[a[0] + from[0], y1], [x1, y1], ...x1 === x2 ? [] : [[x1, y2], [x2, y2]], [x2, y22], [b[0], y22]];
+      return [key, points.map((point, i) => `${i ? "L" : "M"}${point}`).join(" ")];
+    }
+    return [key, dagEdge(a, b, down, oa, ob, sz, from, to, accurateEdges)];
   }));
   let box = null;
   for (const b of bands) {
     box = box || [Infinity, Infinity, -Infinity, -Infinity];
     box = [Math.min(box[0], b.x - 24), Math.min(box[1], b.y - 8), Math.max(box[2], b.x + b.w + 24), Math.max(box[3], b.y + b.h + 8)];
   }
-  return { pos, bands, routes, box, down };
+  if (accurateEdges && box) for (const d of routes.values()) {
+    for (const point of d.split(" ")) {
+      const [px, py] = point.replace(/^[MCL]/, "").split(",").map(Number);
+      box = [Math.min(box[0], px - 8), Math.min(box[1], py - 8), Math.max(box[2], px + 8), Math.max(box[3], py + 8)];
+    }
+  }
+  return { pos, bands, lanes, laneByTask, routes, box, down };
 }
 
 // desktop/src/layout.js
 var SZ = { NW, NH };
 var KG_MODES = ARRANGE_MODES;
 var kgHeadFont = dagHeadFont;
-function kgLayout(g, shown, aspect = 1.6, mode = "flow") {
+function kgLayout(g, shown, aspect = 1.6, mode = "flow", cardSizes) {
   const visible = g.links.filter(([p, c]) => shown.has(p) && shown.has(c));
   const links = dagReduce(visible);
-  const { pos, bands, routes, box } = dagPlace(g, shown, links, aspect, mode, SZ, false);
-  return { pos, bands, links, implied: visible.length - links.length, routes, box, quiet: mode === "grid" };
+  const { pos, bands, lanes, laneByTask, routes, box } = dagPlace(g, shown, links, aspect, mode, SZ, true, cardSizes);
+  return { pos, bands, lanes, laneByTask, links, implied: visible.length - links.length, routes, box, quiet: mode === "grid" };
 }
 
 // desktop/src/layout-end.js
@@ -362,7 +505,7 @@ ${x.node || ""}
 ${x.nodeText || ""}
 .${p}-dim{opacity:.16}
 .${p}-hint{margin-left:auto;min-width:0;font-size:11.5px;color:var(--ui-text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.${p}-panel{position:absolute;top:0;right:0;bottom:0;z-index:4;width:min(460px,92%);display:flex;flex-direction:column;border-left:1px solid var(--ui-stroke-secondary);background:var(--ui-bg-chrome)}
+.${p}-panel{position:absolute;top:0;right:0;bottom:0;z-index:4;box-sizing:border-box;width:min(460px,60%);display:flex;flex-direction:column;border-left:1px solid var(--ui-stroke-secondary);background:var(--ui-bg-chrome)}
 .${p}-panel header{display:flex;align-items:flex-start;gap:6px;padding:12px;border-bottom:1px solid var(--ui-stroke-secondary)}
 .${p}-panel header h2{flex:1;margin:0;font-size:14px;word-break:break-word}
 .${p}-pbody{overflow:auto;padding:10px 12px 20px;font-size:12.5px}
@@ -384,7 +527,7 @@ var PATH = "/kanban-graph";
 var ALL = "__all__";
 var ANIM_MS = 350;
 var SEARCH_DEBOUNCE_MS = 150;
-var STATUS = {
+var STATUS2 = {
   triage: { icon: "inbox", tone: ui("text-tertiary") },
   todo: { icon: "circle-outline", tone: ui("text-secondary") },
   scheduled: { icon: "watch", tone: ui("purple") },
@@ -395,16 +538,29 @@ var STATUS = {
   done: { icon: "pass", tone: ui("text-tertiary") },
   archived: { icon: "archive", tone: ui("text-quaternary") }
 };
-var meta = (s) => STATUS[s] || STATUS.todo;
+var meta = (s) => STATUS2[s] || STATUS2.todo;
 var MODES = [
   { id: "running", label: "Running + lineage" },
   { id: "open", label: "Open" },
   { id: "all", label: "All" }
 ];
-var DEFAULTS = { mode: "running", board: ALL, arrange: "flow", density: "comfortable", color: "status", fields: ["id", "assignee", "model"] };
+var INDICATORS = [
+  { id: "priority", label: "Priority", icon: "arrow-up", tone: ui("yellow"), signal: (t) => t.p > 0 && `Priority ${t.p}` },
+  { id: "blocked", label: "Blocked", icon: "error", tone: ui("red"), signal: (t) => t.bk ? `Blocked: ${t.bk}` : t.s === "blocked" && "Blocked" },
+  { id: "failed", label: "Failed runs", icon: "warning", tone: ui("red"), signal: (t) => t.f > 0 && `${t.f} failed run${t.f === 1 ? "" : "s"}` },
+  { id: "stale", label: "Stale heartbeat", icon: "watch", tone: ui("yellow"), signal: (_, silent) => silent > 0 && `No heartbeat for ${silent} min` }
+];
+var indicatorIds = INDICATORS.map((b) => b.id);
+var normalizeIndicators = (value) => Array.isArray(value) ? indicatorIds.filter((id) => value.includes(id)) : indicatorIds;
+var cardIndicators = (t, silent) => INDICATORS.flatMap(({ id, icon, tone, signal }) => {
+  const label = signal(t, silent);
+  return label ? [{ id, icon, tone, label }] : [];
+});
+var DEFAULTS = { mode: "running", board: ALL, arrange: "flow", density: "comfortable", color: "status", fields: ["id", "assignee", "model"], indicators: indicatorIds };
 var DENSITIES = [
   { id: "comfortable", label: "Comfortable" },
-  { id: "compact", label: "Compact" }
+  { id: "compact", label: "Compact" },
+  { id: "condensed", label: "Condensed" }
 ];
 var COLOR_BYS = [
   { id: "status", label: "Status" },
@@ -431,20 +587,35 @@ var SUBTITLE_FIELDS = [
   { id: "assignee", label: "Assignee" },
   { id: "model", label: "Model" }
 ];
+var SEP = " · ";
+function cardSubtitle(t, fields) {
+  const show = (id) => fields.includes(id);
+  return [show("id") && t.id, show("assignee") && t.a, show("model") && t.m && t.m.replace("claude-", "")].filter(Boolean).join(SEP);
+}
 var MODE_PARAMS = { running: { focus: "running" }, open: { hide: "done" }, all: {} };
 
 // desktop/src/css.js
 var bar = `
 .kg-bar .kg-seg{grid-auto-columns:auto}
+.kg-bar .kg-arrange{width:min(178px,100%);min-width:0}
+.kg-lane-note{flex:1 0 100%;min-width:0;color:var(--ui-text-secondary);font-size:11.5px}
 `;
 var nodeText = `
-.kg-node .kg-t{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;font-weight:600;line-height:1.3}
+.kg-node{box-sizing:border-box;font-family:inherit}
+.kg-node:focus-visible,.kg-rl:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px;opacity:1}
+.kg-node .kg-t{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;font-weight:600;line-height:17px}
 .kg-node .kg-tt{min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.kg-node .kg-flags{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px}
-.kg-node .kg-stale{display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:600;line-height:1.3;color:var(--ui-text-secondary)}
-.kg-node .kg-pri{display:inline-flex;align-items:center;gap:1px;font-size:10px;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums}
-.kg-node .kg-s{font-size:11px;line-height:1.3;color:var(--ui-text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kg-node[data-density="condensed"] .kg-tt{display:block;white-space:nowrap;text-overflow:ellipsis}
+.kg-node .kg-status-icon,.kg-node .kg-flags>span{display:inline-flex;flex:none;justify-content:center;align-items:center;width:14px;height:17px}
+.kg-node .kg-flags .codicon,.kg-node .kg-status-icon .codicon{font-size:13px}
+.kg-node .kg-flags{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:4px}
+.kg-node .kg-s{font-size:11px;font-weight:400;line-height:15px;color:var(--ui-text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kg-lane{box-sizing:border-box;border-style:solid;border-radius:8px;background:color-mix(in srgb,var(--ui-bg-elevated) 45%,transparent)}
+.kg-lane-title{box-sizing:border-box;position:absolute;inset:14px auto auto 12px;width:144px;display:flex;align-items:baseline;gap:.45em;font-size:17px;font-weight:600;line-height:1.12;color:var(--ui-text-primary);pointer-events:auto}
+.kg-lane-title>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kg-lane-title>small{flex:none;font-size:.66em;font-weight:500;color:var(--ui-text-secondary)}
 `;
+var edge = `.kg-edge.kg-cross-lane{stroke:var(--ui-text-tertiary);stroke-dasharray:6 4}.kg-edge.kg-cross-lane.hl{stroke:var(--ui-accent)}`;
 var panel = `
 .kg-pbody pre{margin:4px 0 10px;padding:8px;white-space:pre-wrap;word-break:break-word;border:1px solid var(--ui-stroke-secondary);border-radius:6px;background:var(--ui-bg-editor);font:11.5px/1.45 var(--font-mono,ui-monospace,monospace)}
 `;
@@ -455,13 +626,15 @@ var end = `
 .kg-acts>div{display:grid;grid-template-columns:44px 96px 1fr;gap:6px;padding:2px 0;border-top:1px solid var(--ui-stroke-secondary)}
 .kg-acts b{font-weight:600;color:var(--ui-green)}
 .kg-acts span:last-child{display:-webkit-box;overflow:hidden;word-break:break-word;-webkit-line-clamp:3;-webkit-box-orient:vertical}
-.kg-view{display:grid;gap:10px;font-size:12px}
+.kg-view{display:grid;gap:10px;font-size:12px;width:min(290px,calc(100vw - 24px));max-height:var(--radix-popover-content-available-height,85vh);overflow-y:auto}
 .kg-view-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
 .kg-view-row>span:first-child,.kg-view-sub>span{color:var(--ui-text-secondary)}
 .kg-view-sub{display:grid;gap:6px}
+.kg-view-sub small{color:var(--ui-text-tertiary)}
+.kg-view-label{display:inline-flex;align-items:center;gap:6px}
 .kg-live-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px}
 `;
-var CSS = graphCss("kg", ANIM_MS, { bar, nodeText, panel, end });
+var CSS = graphCss("kg", ANIM_MS, { bar, edge, nodeText, panel, end });
 
 // desktop/src/kit/live.js
 import { atom, gatewayActivationEpoch, host, useGatewayActivationEpoch, useQuery, useValue } from "@hermes/plugin-sdk";
@@ -630,11 +803,11 @@ function useViewport(stageRef, worldRef, onScale, { prefix, animMs = 350, minSca
     animate(true);
     apply();
   }, [apply, animate]);
-  const centerOn = useCallback((x, y, rightPad) => {
+  const centerOn = useCallback((x, y, rightPad, cardWidth) => {
     const r = stageRef.current?.getBoundingClientRect();
     if (!r) return;
     const c = v.current;
-    c.s = Math.max(c.s, 0.9);
+    c.s = Math.min(Math.max(c.s, 0.9), Math.max(0.1, (r.width - rightPad - 16) / cardWidth));
     c.x = (r.width - rightPad) / 2 - x * c.s;
     c.y = r.height / 2 - y * c.s;
     animate(true);
@@ -693,8 +866,9 @@ var $arrange = atom2(DEFAULTS.arrange);
 var $density = atom2(DEFAULTS.density);
 var $fields = atom2(DEFAULTS.fields);
 var $color = atom2(DEFAULTS.color);
+var $indicators = atom2(DEFAULTS.indicators);
 var $paused = atom2(false);
-var PREFS = { mode: $mode, board: $board, arrange: $arrange, density: $density, fields: $fields, color: $color };
+var PREFS = { mode: $mode, board: $board, arrange: $arrange, density: $density, fields: $fields, color: $color, indicators: $indicators };
 var prefKey = (key, scope = readBackendScope()) => key === "board" && scope ? `board:${JSON.stringify([scope.connection, scope.profile])}` : key;
 function loadBoard(scope) {
   $board.set(api?.storage.get(prefKey("board", scope), DEFAULTS.board) ?? DEFAULTS.board);
@@ -720,7 +894,8 @@ function resetToolbar() {
 // desktop/src/view.js
 function CardView() {
   const density = useValue2($density), fields = useValue2($fields), color = useValue2($color);
-  const toggleField = (id) => setPref("fields", SUBTITLE_FIELDS.map((f) => f.id).filter((x) => x === id ? !fields.includes(x) : fields.includes(x)));
+  const indicators = useValue2($indicators);
+  const toggle = (key, options2, enabled, id) => setPref(key, options2.map((f) => f.id).filter((x) => x === id !== enabled.includes(x)));
   return h2(
     Popover,
     null,
@@ -730,7 +905,7 @@ function CardView() {
       { align: "end", className: "kg-view" },
       h2(
         "div",
-        { className: "kg-view-row", role: "group", "aria-label": "Density" },
+        { className: "kg-view-row", role: "group", "aria-label": "Density", "data-density": density },
         h2("span", null, "Density"),
         h2(SegmentedControl, { options: DENSITIES, value: density, onChange: (id) => setPref("density", id) })
       ),
@@ -743,13 +918,25 @@ function CardView() {
       h2(
         "div",
         { className: "kg-view-sub", role: "group", "aria-label": "Subtitle fields" },
-        h2("span", null, "Subtitle shows"),
+        h2("span", null, density === "comfortable" ? "Subtitle shows" : "Subtitle shows in Comfortable"),
         ...SUBTITLE_FIELDS.map((f) => h2(
           "label",
           { key: f.id, className: "kg-view-row" },
           h2("span", null, f.label),
-          h2(Switch, { size: "xs", checked: fields.includes(f.id), disabled: density === "compact", onCheckedChange: () => toggleField(f.id), "aria-label": `Show ${f.label.toLowerCase()} in the subtitle` })
+          h2(Switch, { size: "xs", checked: fields.includes(f.id), disabled: density !== "comfortable", onCheckedChange: () => toggle("fields", SUBTITLE_FIELDS, fields, f.id), "aria-label": `Show ${f.label.toLowerCase()} in the subtitle` })
         ))
+      ),
+      h2(
+        "div",
+        { className: "kg-view-sub", role: "group", "aria-label": "Card indicators" },
+        h2("span", null, "Card indicators"),
+        ...INDICATORS.map((f) => h2(
+          "label",
+          { key: f.id, className: "kg-view-row" },
+          h2("span", { className: "kg-view-label" }, h2(Codicon, { name: f.icon, "aria-hidden": true, style: { color: f.tone } }), f.label),
+          h2(Switch, { size: "xs", checked: indicators.includes(f.id), onCheckedChange: () => toggle("indicators", INDICATORS, indicators, f.id), "aria-label": `Show ${f.label.toLowerCase()} indicator` })
+        )),
+        h2("small", null, "Task status is always shown.")
       )
     )
   );
@@ -765,7 +952,6 @@ function LiveDuration({ since, suffix = "" }) {
   const now = useValue3($now);
   return h3(Fragment, null, dur(now - since) + suffix);
 }
-var SEP = " · ";
 var plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 var onActivate = (fn) => (e) => {
   if (e.key === "Enter" || e.key === " ") {
@@ -774,23 +960,25 @@ var onActivate = (fn) => (e) => {
     fn();
   }
 };
-var Node = ({ t, at, cls, view, onPick }) => {
-  const m = meta(t.s), run = curRun(t), warn = t.f > 0 || t.bk;
+var Node = ({ t, at, size, cls, view, onPick }) => {
+  const m = meta(t.s), run = curRun(t);
   const minute = useValue3($minute);
   const silent = run ? Math.floor(staleAge(t, run, minute * 60) / 60) : 0;
-  const show = (id) => view.fields.includes(id);
-  const sub = [show("id") && t.id, show("assignee") && t.a, show("model") && t.m && t.m.replace("claude-", "")].filter(Boolean).join(SEP);
+  const available = cardIndicators(t, silent);
+  const badges = available.filter((b) => view.indicators.includes(b.id));
+  const sub = cardSubtitle(t, view.fields);
   return h3(
     "div",
     {
       className: `kg-node${run ? " live" : ""}${cls}`,
-      style: { transform: `translate(${at[0]}px,${at[1]}px)`, width: NW, height: NH },
+      style: { transform: `translate(${at[0]}px,${at[1]}px)`, width: size[0], height: size[1] },
       title: t.t,
       role: "button",
       tabIndex: 0,
-      "aria-label": `${t.t}, ${t.s}${t.p > 0 ? `, priority ${t.p}` : ""}${view.color === "assignee" && t.a ? `, ${t.a}` : ""}${silent ? `, no heartbeat for ${silent} min` : ""}`,
+      "aria-label": [t.t, t.s, ...available.map((b) => b.label), sub].filter(Boolean).join(", "),
       "data-k": t.k,
       "data-id": t.id,
+      "data-density": view.density,
       onClick: (e) => {
         e.stopPropagation();
         onPick(t.k);
@@ -802,25 +990,21 @@ var Node = ({ t, at, cls, view, onPick }) => {
     h3(
       "div",
       { className: "kg-t" },
-      h3(Codicon2, { name: m.icon, style: { color: m.tone }, spinning: !!run }),
-      h3("span", { className: "kg-tt" }, t.t),
-      t.p > 0 || warn || silent ? h3(
+      h3(
         "span",
-        { className: "kg-flags" },
-        silent ? h3("span", { className: "kg-stale", title: `No heartbeat for ${silent} min` }, h3(Codicon2, { name: "watch", style: { color: TONE.yellow } }), `stale ${silent}m`) : null,
-        t.p > 0 ? h3("span", { className: "kg-pri", title: `Priority ${t.p}`, style: { color: TONE.yellow } }, h3(Codicon2, { name: "arrow-up" }), t.p) : null,
-        warn ? h3(
-          "span",
-          { title: [t.bk && `Blocked: ${t.bk}`, t.f > 0 && `${t.f} failed run${t.f > 1 ? "s" : ""}`].filter(Boolean).join(". "), style: { display: "inline-flex" } },
-          h3(Codicon2, { name: "warning", style: { color: TONE.red } })
-        ) : null
-      ) : null
+        { className: "kg-status-icon", title: `Status: ${t.s}`, "aria-hidden": true },
+        h3(Codicon2, { name: m.icon, style: { color: m.tone }, spinning: !!run })
+      ),
+      h3("span", { className: "kg-tt" }, t.t),
+      badges.length ? h3("span", { className: "kg-flags", "aria-hidden": true }, ...badges.map((b) => h3("span", { key: b.id, "data-indicator": b.id, title: b.label }, h3(Codicon2, { name: b.icon, style: { color: b.tone } })))) : null
     ),
-    view.density === "compact" || !(run || sub) ? null : h3(
+    view.density === "comfortable" && (run || sub) ? h3(
       "div",
-      { className: "kg-s", style: run ? { color: TONE.green } : null },
-      run ? h3(Fragment, null, "running ", h3(LiveDuration, { since: run.a }), t.a && show("assignee") ? `${SEP}${t.a}` : "") : sub
-    )
+      { className: "kg-s", title: sub || void 0 },
+      run ? h3("span", { style: { color: TONE.green } }, "running ", h3(LiveDuration, { since: run.a })) : null,
+      run && sub ? SEP : "",
+      sub
+    ) : null
   );
 };
 function Row({ t, onPick }) {
@@ -957,11 +1141,8 @@ function Toolbar({ boards, search, setSearch, onFit, onZoom, failed }) {
     ),
     h3(
       Select,
-      { value: arrange, onValueChange: (v) => {
-        $arrange.set(v);
-        api?.storage.set("arrange", v);
-      } },
-      h3(SelectTrigger, { style: { width: 150 }, "aria-label": "Arrange" }, h3(SelectValue, null)),
+      { value: arrange, onValueChange: (v) => setPref("arrange", v) },
+      h3(SelectTrigger, { className: "kg-arrange", "aria-label": "Arrange", "data-arrange": arrange }, h3(SelectValue, null)),
       h3(SelectContent, null, ...KG_MODES.map(([id, label]) => h3(SelectItem, { key: id, value: id }, label)))
     ),
     h3("span", { className: "kg-sp" }),
@@ -992,8 +1173,9 @@ function Toolbar({ boards, search, setSearch, onFit, onZoom, failed }) {
       h3(Tip2, { label: "Zoom out (-)" }, h3(Button2, { size: "icon-xs", variant: "ghost", onClick: () => onZoom(0.8), "aria-label": "Zoom out" }, h3(Codicon2, { name: "zoom-out" }))),
       h3(Tip2, { label: "Fit (0)" }, h3(Button2, { size: "icon-xs", variant: "ghost", onClick: onFit, "aria-label": "Fit" }, h3(Codicon2, { name: "screen-full" }))),
       h3(Tip2, { label: "Zoom in (+)" }, h3(Button2, { size: "icon-xs", variant: "ghost", onClick: () => onZoom(1.25), "aria-label": "Zoom in" }, h3(Codicon2, { name: "zoom-in" }))),
-      h3(Tip2, { label: "Reset mode, board and arrange to the defaults" }, h3(Button2, { size: "icon-xs", variant: "ghost", onClick: resetToolbar, "aria-label": "Reset toolbar to defaults" }, h3(Codicon2, { name: "discard" })))
-    )
+      h3(Tip2, { label: "Reset graph and card preferences to defaults" }, h3(Button2, { size: "icon-xs", variant: "ghost", onClick: resetToolbar, "aria-label": "Reset toolbar to defaults" }, h3(Codicon2, { name: "discard" })))
+    ),
+    arrange.startsWith("lanes-") ? h3("div", { className: "kg-lane-note" }, "Dependency depth increases left to right. Dashed arrows cross lanes.") : null
   );
 }
 function Footer({ g, off, toggle, hint, footRef }) {
@@ -1138,8 +1320,17 @@ function GraphView({ scope, entry, hash }) {
   const density = useValue5($density);
   const fields = useValue5($fields);
   const color = useValue5($color);
+  const indicators = useValue5($indicators), minute = useValue5($minute);
+  const [fontFamily, setFontFamily] = useState2("");
+  useLayoutEffect(() => {
+    if (stageRef.current) setFontFamily(getComputedStyle(stageRef.current).fontFamily);
+  }, []);
+  const staleSig = useMemo(() => indicators.includes("stale") && g ? g.tasks.filter((t2) => {
+    const run = curRun(t2);
+    return run && staleAge(t2, run, minute * 60) > 0;
+  }).map((t2) => t2.k).join("\n") : "", [g, indicators, minute]);
   const maxP = useMemo(() => Math.max(1, ...g ? g.tasks.map((t2) => t2.p || 0) : []), [g]);
-  const view = useMemo(() => ({ density, fields, color, maxP }), [density, fields, color, maxP]);
+  const view = useMemo(() => ({ density, fields, indicators, color, maxP }), [density, fields, indicators, color, maxP]);
   const bandRefs = useRef2([]);
   const deepTask = useRef2(entry?.task || null);
   const onScale = useCallback2((s) => {
@@ -1177,19 +1368,43 @@ function GraphView({ scope, entry, hash }) {
     const match = (t2) => !off.has(t2.s) && (!q || [t2.id, t2.t, t2.a, t2.b, t2.m].some((v) => String(v || "").toLowerCase().includes(q)));
     return g.tasks.filter((t2) => t2.k === sel || rel.has(t2.k) || match(t2)).map((t2) => t2.k).join("\n");
   }, [g, off, q, sel, rel]);
+  const cardSizes = useMemo(() => {
+    if (!g) return /* @__PURE__ */ new Map();
+    const stale = new Set(staleSig ? staleSig.split("\n") : []);
+    const canvas = fontFamily && document.createElement("canvas").getContext("2d");
+    const measure = canvas ? (text, kind) => {
+      canvas.font = `${kind === "subtitle" ? SUBTITLE_FONT : TITLE_FONT} ${fontFamily}`;
+      return canvas.measureText(text).width;
+    } : void 0;
+    return new Map(g.tasks.map((t2) => {
+      const run = curRun(t2), sub = cardSubtitle(t2, fields);
+      const subtitle = run ? ["running 59m 59s", sub].filter(Boolean).join(SEP) : sub;
+      const icons = cardIndicators(t2, stale.has(t2.k) ? 1 : 0).filter((b) => indicators.includes(b.id)).length;
+      return [t2.k, cardSize({ title: t2.t, subtitle, density, icons }, measure)];
+    }));
+  }, [g, density, fields, indicators, staleSig, fontFamily]);
   const lay = useMemo(() => {
     if (!g) return null;
     const r = stageRef.current?.getBoundingClientRect();
-    return kgLayout(g, new Set(shownSig ? shownSig.split("\n") : []), r && r.height > 0 ? r.width / r.height : 1.6, arrange);
-  }, [g, shownSig, arrange]);
+    return kgLayout(g, new Set(shownSig ? shownSig.split("\n") : []), r && r.height > 0 ? r.width / r.height : 1.6, arrange, cardSizes);
+  }, [g, shownSig, arrange, cardSizes]);
   const filterSig = `${[...off].sort().join(",")}|${q}|${arrange}`;
-  const panelW = sel && lineage ? Math.min(460, (stageRef.current?.clientWidth || 900) * 0.92) : 0;
+  const detailPad = () => {
+    const width = stageRef.current?.clientWidth || 900;
+    return Math.min(460, width * 0.6) + 10;
+  };
+  const centerCard = (k) => {
+    const size = cardSizes.get(k);
+    vp.centerOn(...cardCenter(lay.pos.get(k), size), detailPad(), size[0]);
+  };
+  const panelW = sel && lineage ? detailPad() : 0;
   const barH = () => barRef.current?.firstElementChild?.offsetHeight || 44;
-  const topPad = () => barH() + 10;
   const fit = useCallback2((anim = false) => {
-    if (lay) vp.fitBox(lay.box, topPad(), panelW, anim, (footRef.current?.offsetHeight || 34) + 10);
+    const st = stageRef.current;
+    const bottom = (footRef.current?.offsetHeight || 34) + 10;
+    if (lay && st && st.clientWidth > panelW + 40 && st.clientHeight > barH() + bottom + 10) vp.fitBox(lay.box, barH() + 10, panelW, anim, bottom);
   }, [lay, vp, panelW]);
-  const prev = useRef2({ lay: null, filterSig: "" });
+  const prev = useRef2({ lay: null, cardSizes: null, filterSig: "" });
   useLayoutEffect(() => {
     const key = `${mode}|${board}`;
     const p = prev.current;
@@ -1214,9 +1429,10 @@ function GraphView({ scope, entry, hash }) {
           if (r) {
             const cx = (r.width / 2 - c.x) / c.s, cy = (r.height / 2 - c.y) / c.s;
             let best = Infinity;
-            for (const [k, [x, y]] of p.lay.pos) {
+            for (const [k, at] of p.lay.pos) {
               if (!lay.pos.has(k)) continue;
-              const dd = (x + NW / 2 - cx) ** 2 + (y + NH / 2 - cy) ** 2;
+              const [x, y] = cardCenter(at, p.cardSizes.get(k));
+              const dd = (x - cx) ** 2 + (y - cy) ** 2;
               if (dd < best) {
                 best = dd;
                 anchor = k;
@@ -1225,13 +1441,14 @@ function GraphView({ scope, entry, hash }) {
           }
         }
         if (anchor) {
-          const [ox, oy] = p.lay.pos.get(anchor), [nx, ny] = lay.pos.get(anchor);
+          const [ox, oy] = cardCenter(p.lay.pos.get(anchor), p.cardSizes.get(anchor));
+          const [nx, ny] = cardCenter(lay.pos.get(anchor), cardSizes.get(anchor));
           if (ox !== nx || oy !== ny) vp.shift(ox - nx, oy - ny);
           else vp.apply();
         } else fit(true);
       }
     } else vp.apply();
-    prev.current = { lay, filterSig };
+    prev.current = { lay, cardSizes, filterSig };
   });
   const fitRef = useRef2(fit);
   fitRef.current = fit;
@@ -1248,9 +1465,8 @@ function GraphView({ scope, entry, hash }) {
     deepTask.current = null;
     userMoved.current = false;
     vp.animate(true);
-    const [x, y] = lay.pos.get(k);
-    vp.centerOn(x + NW / 2, y + NH / 2, 470);
-  }, [lay, vp, isPlaceholderData]);
+    centerCard(k);
+  }, [lay, cardSizes, vp, isPlaceholderData]);
   useEffect2(() => {
     const st = stageRef.current;
     if (!st) return void 0;
@@ -1311,8 +1527,8 @@ function GraphView({ scope, entry, hash }) {
   const pick = useCallback2((k, center) => {
     setSel((prevSel) => prevSel === k && !center ? null : k);
     const at = center && lay ? lay.pos.get(k) : null;
-    if (at) vp.centerOn(at[0] + NW / 2, at[1] + NH / 2, 470);
-  }, [lay, vp]);
+    if (at) centerCard(k);
+  }, [lay, cardSizes, vp]);
   const toggle = (s, solo, present) => setOff((prevOff) => {
     const n = new Set(prevOff);
     if (solo) {
@@ -1372,6 +1588,21 @@ function GraphView({ scope, entry, hash }) {
           h4("small", null, [b.slug, b.shown === b.n ? `${b.n} tasks` : `${b.shown}/${b.n} tasks`, ...g.statuses.filter((s) => b.counts[s]).map((s) => `${b.counts[s]} ${s}`)].join(SEP))
         )
       )),
+      ...lay.lanes.map((lane) => h4(
+        "div",
+        {
+          key: lane.key,
+          className: "kg-band kg-lane",
+          "data-lane": lane.key,
+          style: { transform: `translate(${lane.x}px,${lane.y}px)`, width: lane.w, height: lane.h }
+        },
+        h4(
+          "div",
+          { className: "kg-lane-title", title: `${lane.label} · ${plural(lane.count, "task")}` },
+          h4("span", null, lane.label),
+          h4("small", null, lane.count)
+        )
+      )),
       h4(
         "svg",
         { width: 1, height: 1, key: "edges" },
@@ -1384,13 +1615,15 @@ function GraphView({ scope, entry, hash }) {
           const hl = any && on(p) && on(c);
           if (lay.quiet && !hl) return null;
           const path = lay.routes.get(`${p}>${c}`);
-          return h4("path", { key: `${p}>${c}`, className: `kg-edge${hl ? " hl" : ""}${any && !hl ? " kg-dim" : ""}`, d: path, style: { d: `path("${path}")` }, markerEnd: "url(#kg-ah)" });
+          const cross = lay.laneByTask.get(p) !== lay.laneByTask.get(c);
+          return h4("path", { key: `${p}>${c}`, className: `kg-edge${cross ? " kg-cross-lane" : ""}${hl ? " hl" : ""}${any && !hl ? " kg-dim" : ""}`, d: path, style: { d: `path("${path}")` }, markerEnd: "url(#kg-ah)" });
         })
       ),
       ...g.tasks.filter((t2) => lay.pos.has(t2.k)).map((t2) => h4(Node, {
         key: t2.k,
         t: t2,
         at: lay.pos.get(t2.k),
+        size: cardSizes.get(t2.k),
         view,
         onPick: pick,
         cls: `${t2.k === sel ? " sel" : ""}${rel.has(t2.k) ? " rel" : ""}${any && !on(t2.k) ? " kg-dim" : ""}`
@@ -1421,6 +1654,7 @@ var index_default = {
     $color.set(COLOR_BYS.some((c) => c.id === ctx.storage.get("color")) ? ctx.storage.get("color") : DEFAULTS.color);
     const fields = ctx.storage.get("fields", null);
     $fields.set(Array.isArray(fields) ? SUBTITLE_FIELDS.map((f) => f.id).filter((id) => fields.includes(id)) : DEFAULTS.fields);
+    $indicators.set(normalizeIndicators(ctx.storage.get("indicators", null)));
     const unmountStyle = mountStyle(ID, CSS);
     const stopBackendFocus = observeBackendFocus();
     ctx.setInterval(() => {
