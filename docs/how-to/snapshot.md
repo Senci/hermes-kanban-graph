@@ -5,7 +5,7 @@ layout, lineage selection and detail panel as the page, but no live updates. Use
 Desktop: in CI (continuous integration), on a remote gateway, or to share a board's state.
 
 You need Python 3.11 or newer. The script reads the boards read-only. Install the plugin first, see
-[Install and enable](../../README.md#install-and-enable).
+[Install](../../README.md#install).
 
 ```sh
 cd ~/.hermes/plugins/kanban-graph

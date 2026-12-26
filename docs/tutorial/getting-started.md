@@ -5,7 +5,7 @@ Hermes Agent and Hermes Desktop 1.0.8 or newer.
 
 ## 1. Install and switch on
 
-Follow [Install and enable](../../README.md#install-and-enable) in the README. Come back when
+Follow [Install](../../README.md#install) in the README. Come back when
 **Kanban graph** shows in the sidebar.
 
 ## 2. Open the graph
