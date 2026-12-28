@@ -4,6 +4,7 @@ python3 -m unittest discover -s tests -v"""
 from __future__ import annotations
 
 import importlib.util
+import os
 import sqlite3
 import sys
 import tempfile
@@ -41,9 +42,8 @@ TASKS = [("a", "todo"), ("b", "running"), ("c", "done"), ("d", "blocked"), ("e",
 LINKS = [("a", "b"), ("b", "c"), ("a", "c"), ("c", "e")]
 
 
-def make_board(tmp: Path, slug: str = "demo"):
-    db = tmp / slug / "kanban.db"
-    db.parent.mkdir(parents=True)
+def make_board_db(db: Path, slug: str = "demo"):
+    db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(db)
     con.executescript(SCHEMA)
     for i, (tid, status) in enumerate(TASKS):
@@ -55,6 +55,19 @@ def make_board(tmp: Path, slug: str = "demo"):
     con.commit()
     con.close()
     return gm.Board(slug=slug, name="Demo", db=db)
+
+
+def make_empty_board_db(db: Path, slug: str = "empty"):
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(db)
+    con.executescript(SCHEMA)
+    con.commit()
+    con.close()
+    return gm.Board(slug=slug, name="Empty", db=db)
+
+
+def make_board(tmp: Path, slug: str = "demo"):
+    return make_board_db(tmp / slug / "kanban.db", slug)
 
 
 class GraphModelTest(unittest.TestCase):
@@ -151,14 +164,118 @@ class GraphModelTest(unittest.TestCase):
         self.assertIsNone(gm.live_worker(self.tmp, "default", "Task A", 1000))
 
 
+class BoardResolutionTest(unittest.TestCase):
+    """Board resolution mirrors `hermes kanban`: kanban home, current file, HERMES_KANBAN_BOARD
+    and HERMES_KANBAN_DB; two profiles see the same shared boards."""
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.default_db = self.root / "kanban.db"
+        self.demo_db = self.root / "kanban" / "boards" / "demo" / "kanban.db"
+        make_board_db(self.default_db, "default")
+        make_board_db(self.demo_db, "demo")
+        self.entries = [
+            {"slug": "default", "name": "Default", "db_path": str(self.default_db)},
+            {"slug": "demo", "name": "Demo", "db_path": str(self.demo_db)},
+            {"slug": "missing", "name": "Missing", "db_path": str(self.root / "kanban" / "boards" / "missing" / "kanban.db")},
+        ]
+
+    def resolve(self, env=None):
+        return gm.resolve_boards(self.entries, root=self.root, env=env or {})
+
+    def test_default_and_named_boards_resolved_missing_db_dropped(self) -> None:
+        boards = self.resolve()
+        self.assertEqual([b.slug for b in boards], ["default", "demo"])
+        self.assertEqual([b.db for b in boards], [self.default_db, self.demo_db])
+
+    def test_pin_overrides_active_default_board(self) -> None:
+        pin = self.root / "pinned.db"
+        make_board_db(pin, "default")
+        boards = self.resolve({"HERMES_KANBAN_DB": str(pin)})
+        by_slug = {b.slug: b for b in boards}
+        self.assertEqual(by_slug["default"].db, pin)
+        self.assertEqual(by_slug["demo"].db, self.demo_db)
+
+    def test_pin_follows_hermes_kanban_board_env(self) -> None:
+        pin = self.root / "pinned-demo.db"
+        make_board_db(pin, "demo")
+        boards = self.resolve({"HERMES_KANBAN_DB": str(pin), "HERMES_KANBAN_BOARD": "demo"})
+        by_slug = {b.slug: b for b in boards}
+        self.assertEqual(by_slug["demo"].db, pin)
+        self.assertEqual(by_slug["default"].db, self.default_db)
+
+    def test_pin_follows_current_file_when_board_env_unset(self) -> None:
+        pin = self.root / "pinned-demo.db"
+        make_board_db(pin, "demo")
+        current = self.root / "kanban" / "current"
+        current.parent.mkdir(parents=True, exist_ok=True)
+        current.write_text("demo\n", encoding="utf-8-sig")
+        boards = self.resolve({"HERMES_KANBAN_DB": str(pin)})
+        by_slug = {b.slug: b for b in boards}
+        self.assertEqual(by_slug["demo"].db, pin)
+        self.assertEqual(by_slug["default"].db, self.default_db)
+
+    def test_unknown_board_env_pin_is_not_silently_default(self) -> None:
+        pin = self.root / "pinned-other.db"
+        make_board_db(pin, "other")
+        boards = self.resolve({"HERMES_KANBAN_DB": str(pin), "HERMES_KANBAN_BOARD": "other"})
+        by_slug = {b.slug: b for b in boards}
+        self.assertEqual(by_slug["default"].db, self.default_db)
+        self.assertEqual(by_slug["other"].db, pin)
+
+    def test_missing_boards_yield_empty_list_and_notice(self) -> None:
+        self.default_db.unlink()
+        self.demo_db.unlink()
+        boards = self.resolve()
+        self.assertEqual(boards, [])
+        notice = gm.board_notice(self.root, boards, {})
+        self.assertIsNotNone(notice)
+        self.assertIn(str(self.root), notice)
+        self.assertIn("No kanban boards", notice)
+
+    def test_missing_pinned_db_is_dropped_and_noticed(self) -> None:
+        pin = self.root / "nope.db"
+        boards = self.resolve({"HERMES_KANBAN_DB": str(pin)})
+        self.assertEqual([b.slug for b in boards], ["demo"])  # default pointed at the missing pin
+        notice = gm.board_notice(self.root, boards, {"HERMES_KANBAN_DB": str(pin)})
+        self.assertIn("HERMES_KANBAN_DB", notice)
+
+    def test_two_profile_homes_resolve_the_same_boards(self) -> None:
+        env_a = {"HERMES_HOME": str(self.root / "profiles" / "default")}
+        env_b = {"HERMES_HOME": str(self.root / "profiles" / "other")}
+        boards_a = gm.resolve_boards(self.entries, root=self.root, env=env_a)
+        boards_b = gm.resolve_boards(self.entries, root=self.root, env=env_b)
+        self.assertEqual([(b.slug, b.db) for b in boards_a], [(b.slug, b.db) for b in boards_b])
+
+    def test_no_current_file_falls_back_to_default(self) -> None:
+        self.assertFalse((self.root / "kanban" / "current").exists())
+        self.assertEqual(gm.active_board_slug(self.root, {}), "default")
+
+    def test_invalid_or_blank_configuration_ignored(self) -> None:
+        for value in ("", "  ", "../evil", "Bad Slug!"):
+            self.assertEqual(gm.normalize_board_slug(value), "")
+        current = self.root / "kanban" / "current"
+        current.parent.mkdir(parents=True, exist_ok=True)
+        current.write_text("../evil\n", encoding="utf-8-sig")
+        self.assertEqual(gm.active_board_slug(self.root, {}), "default")
+
+
 class GraphRoutesTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.board = make_board(self.tmp)
+        env = self.enterContext(patch.dict(os.environ, {"HERMES_KANBAN_DB": "", "HERMES_KANBAN_BOARD": "", "HERMES_KANBAN_HOME": ""}))
+        self.env = env
         # Only stub hosting/import seams so the CI suite stays stdlib-only.
+        class HTTPError(Exception):
+            def __init__(self, status_code=500, detail=""):
+                super().__init__(detail)
+                self.status_code = status_code
+                self.detail = detail
+
         fastapi = ModuleType("fastapi")
         fastapi.APIRouter = lambda: SimpleNamespace(get=lambda path: lambda fn: fn)
-        fastapi.HTTPException = RuntimeError
+        fastapi.HTTPException = HTTPError
         fastapi.Query = lambda default=None, **kw: default
         cli = ModuleType("hermes_cli")
         cli.kanban_db = None
@@ -189,6 +306,58 @@ class GraphRoutesTest(unittest.TestCase):
         graph = self.graph(self.board)
         self.assertEqual([b["slug"] for b in graph["boards"]], ["demo"])
         self.assertEqual(graph["cursors"], {"demo": 0})
+
+    def test_graph_without_boards_returns_notice_not_traceback(self) -> None:
+        graph = self.graph()
+        self.assertEqual(graph["boards"], [])
+        self.assertEqual(graph["tasks"], [])
+        self.assertIn("No kanban boards", graph["notice"])
+        self.assertIn(str(self.tmp), graph["notice"])
+
+    def test_boards_route_without_boards_returns_notice(self) -> None:
+        with patch.object(self.api, "_boards", return_value=[]):
+            out = self.api.list_boards(include_archived_boards=False)
+        self.assertEqual(out["boards"], [])
+        self.assertIn("No kanban boards", out["notice"])
+
+    def test_graph_with_empty_database_has_no_tasks_and_no_traceback(self) -> None:
+        empty = make_empty_board_db(self.tmp / "kanban" / "boards" / "empty" / "kanban.db", "empty")
+        graph = self.graph(self.board, empty)
+        self.assertEqual([b["slug"] for b in graph["boards"]], ["demo"])
+        self.assertEqual(len(graph["tasks"]), 4)
+
+    def test_unknown_board_slug_is_404_not_default(self) -> None:
+        with patch.object(self.api, "_boards", return_value=[self.board]):
+            with self.assertRaises(self.api.HTTPException) as cm:
+                self.api.get_graph(board=["nope"], focus=[], hide=[], include_archived=False,
+                                   include_archived_boards=False)
+        self.assertEqual(cm.exception.status_code, 404)
+        self.assertIn("unknown board", cm.exception.detail)
+
+    def test_empty_board_slug_is_400_not_all_boards(self) -> None:
+        for value in ([""], [","], ["  "]):
+            with patch.object(self.api, "_boards", return_value=[self.board]):
+                with self.assertRaises(self.api.HTTPException) as cm:
+                    self.api.get_graph(board=value, focus=[], hide=[], include_archived=False,
+                                       include_archived_boards=False)
+            self.assertEqual(cm.exception.status_code, 400)
+            self.assertIn("must not be empty", cm.exception.detail)
+
+    def test_boards_uses_kanban_home_and_hermes_db_pin(self) -> None:
+        root = self.tmp / "kh"
+        root.mkdir()
+        default_db = root / "kanban.db"
+        make_board_db(default_db, "default")
+        pinned = root / "pinned.db"
+        make_board_db(pinned, "default")
+        fake = SimpleNamespace(
+            kanban_home=lambda: root,
+            list_boards=lambda include_archived: [{"slug": "default", "name": "Default", "db_path": str(default_db)}],
+        )
+        with patch.object(self.api, "kanban_db", fake), \
+                patch.dict(os.environ, {"HERMES_KANBAN_DB": str(pinned)}):
+            boards = self.api._boards()
+        self.assertEqual([(b.slug, b.db) for b in boards], [("default", pinned)])
 
 
 if __name__ == "__main__":
