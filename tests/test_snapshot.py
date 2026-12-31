@@ -9,10 +9,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_graph_model import make_board
+from test_graph_model import make_board as make_board_dir
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "snapshot" / "kanban_graph.py"
+
+
+def make_board(boards: Path, slug: str) -> None:
+    make_board_dir(boards, slug)
+    (boards / slug / "board.json").write_text("{}", encoding="utf-8")
 
 
 class SnapshotTest(unittest.TestCase):
@@ -48,6 +53,7 @@ class SnapshotTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             make_board(root / "kanban" / "boards", "demo")
+            make_board_dir(root / "kanban" / "boards", "leftover")  # no board.json
             (root / "profiles" / "worker").mkdir(parents=True)
             env = {**os.environ, "HERMES_HOME": str(root / "profiles" / "worker")}
             env.pop("HERMES_KANBAN_HOME", None)
@@ -55,6 +61,7 @@ class SnapshotTest(unittest.TestCase):
                                  capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertTrue(res.stdout.startswith("demo\t"))
+            self.assertNotIn("leftover", res.stdout)
 
     def test_unknown_board_exits_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

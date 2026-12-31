@@ -1651,7 +1651,7 @@ function GraphView({ scope, entry, hash }) {
     { prefix: "kg", pageRef, onKeyDown },
     h4(Stage, { prefix: "kg", stageRef, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onClickCapture: onStageClick } }, body),
     h4("div", { ref: barRef }, h4(Toolbar, { boards: boardList?.boards, search, setSearch, onFit: () => fit(true), onZoom: zoomCenter, failed: error ? String(error.message || error) : "" })),
-    g ? h4(Footer, { g, off, toggle, footRef, hint: `${shown}/${g.tasks.length} tasks, ${lay ? lay.links.length : 0}/${g.links.length} links, ${plural(lay ? lay.bands.length : 0, "board")}${lay && lay.implied ? `, ${lay.implied} implied hidden` : ""}${g.hidden.length ? ` (hidden: ${g.hidden.join(", ")})` : ""}${lay && lay.quiet && !sel ? ", arrows on select" : ""}${isFetching ? ", refreshing" : ""}. Data ${hm(g.generated)}` }) : null,
+    g ? h4(Footer, { g, off, toggle, footRef, hint: `${g.notice ? `${g.notice} ` : ""}${shown}/${g.tasks.length} tasks, ${lay ? lay.links.length : 0}/${g.links.length} links, ${plural(lay ? lay.bands.length : 0, "board")}${lay && lay.implied ? `, ${lay.implied} implied hidden` : ""}${g.hidden.length ? ` (hidden: ${g.hidden.join(", ")})` : ""}${lay && lay.quiet && !sel ? ", arrows on select" : ""}${isFetching ? ", refreshing" : ""}. Data ${hm(g.generated)}` }) : null,
     t && lineage ? h4(Panel, { t, A: lineage.A, B: lineage.B, byK: d.byK, hidden: g.hidden, generated: g.generated, onPick: pick, onClose: closePanel }) : null
   );
 }

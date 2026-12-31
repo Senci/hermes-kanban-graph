@@ -5,12 +5,7 @@ agent half adds no tools or hooks; it only registers the bundled skill, loadable
 skill_view("kanban-graph:board-graph").
 """
 
-from pathlib import Path
+from hermes_sdk import Plugin
 
-
-def register(ctx) -> None:
-    skills = Path(__file__).parent / "skills"
-    for child in sorted(skills.iterdir()) if skills.is_dir() else []:
-        skill_md = child / "SKILL.md"
-        if child.is_dir() and skill_md.exists():
-            ctx.register_skill(child.name, skill_md)
+plugin = Plugin()
+plugin.skill("board-graph", "skills/board-graph/SKILL.md")

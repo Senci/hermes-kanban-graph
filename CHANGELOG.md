@@ -6,13 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
+### Changed
+
+- Needs Hermes 1.1.0 or newer. The Python half uses the public `hermes_sdk`, which the plugin catalog requires from
+  January 31, 2027.
+
 ### Fixed
 
-- Board resolution now follows `hermes kanban`: the active board honours `HERMES_KANBAN_DB` (and
-  `HERMES_KANBAN_BOARD` / `<kanban home>/kanban/current`), the kanban home honours
-  `HERMES_KANBAN_HOME` and stays shared across profiles, missing board databases are dropped without
-  falling back to `default`, and an empty result returns a `notice` hint instead of a bare empty view.
-- An explicitly empty `board=` query is rejected with 400 instead of showing every board.
+- `HERMES_KANBAN_DB` is honoured for the active board, as in `hermes kanban`. Thanks to @marcogabriel (#10).
+- The page says so when there are no boards, or when `HERMES_KANBAN_DB` points to a missing file.
+- An empty `board=` query is rejected with 400 instead of showing every board.
+- The snapshot ignores leftover directories without `board.json`, as Hermes does.
+
+## [1.0.8] - 2026-12-25
 
 ### Added
 

@@ -24,6 +24,8 @@ Environment:
 | `HERMES_KANBAN_HOME` | unset | Hermes root to read boards from; wins over `HERMES_HOME` |
 | `HERMES_HOME` | `~/.hermes` | Hermes root; boards are read from `$HERMES_HOME/kanban/boards/`. A profile home (`<root>/profiles/<name>`) resolves to `<root>`, because boards are shared across profiles |
 
+`HERMES_KANBAN_DB` is not read: the snapshot shows the boards in the Hermes root.
+
 Output on success, one line on stdout:
 
 ```

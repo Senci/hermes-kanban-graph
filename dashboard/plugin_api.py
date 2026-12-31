@@ -8,6 +8,7 @@ Read-only throughout: every DB is opened with mode=ro.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -35,18 +36,15 @@ def _load_model():
 gm = _load_model()
 
 
-def _kanban_root() -> Path:
-    """Kanban home exactly as hermes kanban resolves it: HERMES_KANBAN_HOME, else the Hermes root
-    (never a profile's HERMES_HOME — boards are shared across profiles by design)."""
-    try:
-        return Path(kanban_db.kanban_home())
-    except Exception:
-        return get_default_hermes_root()
+def _pin() -> Path | None:
+    """The database HERMES_KANBAN_DB pins for the active board."""
+    raw = os.environ.get("HERMES_KANBAN_DB", "").strip()
+    return Path(raw).expanduser() if raw else None
 
 
 def _boards(include_archived_boards: bool = False) -> list:
     entries = kanban_db.list_boards(include_archived=include_archived_boards)
-    return gm.resolve_boards(entries, root=_kanban_root())
+    return gm.resolve_boards(entries, active=kanban_db.get_current_board(), pin=_pin())
 
 
 def _split(values: list[str]) -> set[str]:
@@ -65,7 +63,7 @@ def list_boards(include_archived_boards: bool = Query(False)):
     boards = _boards(include_archived_boards)
     rows = [{"slug": b.slug, "name": b.name, "cursor": _board_cursor(b.db)} for b in boards]
     out = {"boards": rows}
-    notice = gm.board_notice(_kanban_root(), boards)
+    notice = gm.board_notice(boards, _pin())
     if notice:
         out["notice"] = notice
     return out
@@ -87,11 +85,12 @@ def get_graph(
         missing = wanted - {b.slug for b in known}
         if missing:
             raise HTTPException(status_code=404, detail=f"unknown board(s): {', '.join(sorted(missing))}")
+    notice = gm.board_notice(known, _pin())
+    if wanted:
         known = [b for b in known if b.slug in wanted]
     graph = gm.build(known, root=get_default_hermes_root(), include_archived=include_archived,
                      hide=_split(hide), focus=_split(focus))
     graph["cursors"] = {b.slug: _board_cursor(b.db) for b in known}
-    notice = gm.board_notice(_kanban_root(), known)
     if notice:
         graph["notice"] = notice
     return graph

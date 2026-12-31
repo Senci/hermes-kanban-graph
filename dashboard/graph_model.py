@@ -5,11 +5,8 @@ dispatcher's writers never contend with a reader that could migrate or create a 
 from __future__ import annotations
 
 import json
-import os
-import re
 import sqlite3
 import time
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,7 +17,6 @@ MAX_ACTS = 25
 # Workers name their session after the task; the window only disambiguates retries of one title.
 SESSION_WINDOW = (-10, 300)
 DEFAULT_BOARD = "default"
-_BOARD_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -30,71 +26,25 @@ class Board:
     db: Path
 
 
-def normalize_board_slug(value: object) -> str:
-    """Lowercase a board slug and return it when valid, else "" (same grammar as hermes kanban)."""
-    slug = str(value or "").strip().lower()
-    return slug if _BOARD_SLUG_RE.match(slug) else ""
-
-
-def active_board_slug(root: Path, env: Mapping[str, str] | None = None) -> str:
-    """Active board slug like ``hermes kanban``: HERMES_KANBAN_BOARD, else ``<root>/kanban/current``,
-    else ``default``. An explicitly configured slug is kept even when no board metadata exists, so a
-    pinned HERMES_KANBAN_DB is never silently attributed to the default board."""
-    env = os.environ if env is None else env
-    configured = normalize_board_slug(env.get("HERMES_KANBAN_BOARD", ""))
-    if configured:
-        return configured
-    try:
-        current = normalize_board_slug((root / "kanban" / "current").read_text(encoding="utf-8-sig"))
-    except OSError:
-        current = ""
-    return current or DEFAULT_BOARD
-
-
-def resolve_boards(entries: list[dict], *, root: Path, env: Mapping[str, str] | None = None) -> list[Board]:
+def resolve_boards(entries: list[dict], *, active: str = DEFAULT_BOARD, pin: Path | None = None) -> list[Board]:
     """Turn board metadata (``kanban_db.list_boards``) into readable boards.
 
-    Resolution follows ``hermes kanban``: the active board (HERMES_KANBAN_BOARD / current file /
-    default) uses the HERMES_KANBAN_DB pin when one is set; every other board keeps its own DB path
-    under the kanban home. Boards whose DB file does not exist are dropped, never synthesized from
-    another board's file.
+    ``pin`` is the database of HERMES_KANBAN_DB and replaces that of the ``active`` board, as in
+    ``hermes kanban``. Boards whose database does not exist are dropped, never mapped to another one.
     """
-    env = os.environ if env is None else env
-    pin_raw = str(env.get("HERMES_KANBAN_DB", "") or "").strip()
-    pin = Path(pin_raw).expanduser() if pin_raw else None
-    active = active_board_slug(root, env)
-    out: list[Board] = []
-    seen: set[str] = set()
-    for meta in entries:
-        slug = normalize_board_slug(meta.get("slug"))
-        if not slug or slug in seen:
-            continue
-        if pin is not None and slug == active:
-            db = pin
-        elif meta.get("db_path"):
-            db = Path(str(meta["db_path"])).expanduser()
-        elif slug == DEFAULT_BOARD:
-            db = root / "kanban.db"
-        else:
-            db = root / "kanban" / "boards" / slug / "kanban.db"
-        if db.exists():
-            out.append(Board(slug=slug, name=str(meta.get("name") or slug), db=db))
-            seen.add(slug)
-    if pin is not None and active not in seen and pin.exists():
-        out.append(Board(slug=active, name=active, db=pin))
-    return out
+    dbs = {str(m["slug"]): (str(m.get("name") or m["slug"]), Path(m["db_path"])) for m in entries}
+    if pin is not None:
+        dbs[active] = (dbs[active][0] if active in dbs else active, pin)
+    return [Board(slug=slug, name=name, db=db) for slug, (name, db) in dbs.items() if db.exists()]
 
 
-def board_notice(root: Path, boards: list[Board], env: Mapping[str, str] | None = None) -> str | None:
-    """User-facing hint for an empty graph: missing pinned DB or no boards under the kanban home."""
-    env = os.environ if env is None else env
-    pin_raw = str(env.get("HERMES_KANBAN_DB", "") or "").strip()
-    if pin_raw and not Path(pin_raw).expanduser().exists():
-        return f"No kanban database found at the pinned path {Path(pin_raw).expanduser()} (HERMES_KANBAN_DB)."
+def board_notice(boards: list[Board], pin: Path | None = None) -> str | None:
+    """Hint for a missing pinned database or no boards at all. Names no path: the page shows it."""
+    if pin is not None and not pin.exists():
+        return "The database that HERMES_KANBAN_DB points to does not exist, so its board is missing here."
     if boards:
         return None
-    return (f"No kanban boards found under {root}: checked {root / 'kanban.db'} and "
-            f"{root / 'kanban' / 'boards'}. Set HERMES_KANBAN_HOME or HERMES_KANBAN_DB if the boards live elsewhere.")
+    return "No kanban boards found. If they live elsewhere, set HERMES_KANBAN_HOME or HERMES_KANBAN_DB."
 
 
 def ro_connect(db: Path) -> sqlite3.Connection:
