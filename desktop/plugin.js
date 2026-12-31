@@ -1582,7 +1582,7 @@ function GraphView({ scope, entry, hash }) {
   } else if (isLoading || !g) {
     body = h4("div", { style: { paddingTop: 120, display: "grid", placeItems: "center" } }, h4(Loader, null));
   } else if (!g.tasks.length) {
-    body = h4("div", { style: { paddingTop: 80 } }, h4(EmptyState, { title: mode === "running" ? "Nothing is running" : "No tasks", description: mode === "running" ? "No task is in the running state on these boards. Switch to Open to see queued work." : "These boards have no tasks in this view." }));
+    body = h4("div", { style: { paddingTop: 80 } }, h4(EmptyState, { title: mode === "running" ? "Nothing is running" : "No tasks", description: g.notice || (mode === "running" ? "No task is in the running state on these boards. Switch to Open to see queued work." : "These boards have no tasks in this view.") }));
   } else {
     const any = !!lineage;
     const on = (k) => k === sel || rel.has(k);

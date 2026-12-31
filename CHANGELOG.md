@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Board resolution now follows `hermes kanban`: the active board honours `HERMES_KANBAN_DB` (and
+  `HERMES_KANBAN_BOARD` / `<kanban home>/kanban/current`), the kanban home honours
+  `HERMES_KANBAN_HOME` and stays shared across profiles, missing board databases are dropped without
+  falling back to `default`, and an empty result returns a `notice` hint instead of a bare empty view.
+- An explicitly empty `board=` query is rejected with 400 instead of showing every board.
+
 ### Added
 
 - Assignee and status lanes line up task groups by dependency stage.
