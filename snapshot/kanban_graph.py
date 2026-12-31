@@ -61,14 +61,13 @@ def discover_boards(root: Path, include_archived_boards: bool) -> list:
     if boards_dir.is_dir():
         for d in sorted(boards_dir.iterdir()):
             db = d / "kanban.db"
-            if d.name.startswith("_") or not db.exists():
+            # Like Hermes: a directory without board.json is a leftover, not a board.
+            if d.name.startswith("_") or not db.exists() or not (d / "board.json").exists():
                 continue
-            meta = {}
-            if (d / "board.json").exists():
-                try:
-                    meta = json.loads((d / "board.json").read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    meta = {}
+            try:
+                meta = json.loads((d / "board.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
             if meta.get("archived") and not include_archived_boards:
                 continue
             boards.append(gm.Board(slug=d.name, name=meta.get("name") or d.name, db=db))

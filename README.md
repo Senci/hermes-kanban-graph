@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Senci/hermes-kanban-graph?labelColor=1e1033&color=8b5cf6&style=flat-square)](https://github.com/Senci/hermes-kanban-graph/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/Senci/hermes-kanban-graph/check.yml?branch=main&label=CI&labelColor=1e1033&style=flat-square)](https://github.com/Senci/hermes-kanban-graph/actions/workflows/check.yml)
-[![Hermes 1.0.8 or newer](https://img.shields.io/badge/Hermes-%3E=_1.0.8-8b5cf6?labelColor=1e1033&style=flat-square)](https://github.com/NousResearch/hermes-agent)
+[![Hermes 1.1.0 or newer](https://img.shields.io/badge/Hermes-%3E=_1.1.0-8b5cf6?labelColor=1e1033&style=flat-square)](https://github.com/NousResearch/hermes-agent)
 [![Hermes Marketplace](https://img.shields.io/badge/Marketplace-listed-8b5cf6?labelColor=1e1033&style=flat-square)](https://hermes-agent.nousresearch.com/marketplace/kanban-graph)
 [![MIT license](https://img.shields.io/badge/license-MIT-8b5cf6?labelColor=1e1033&style=flat-square)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/Senci/hermes-kanban-graph?labelColor=1e1033&color=8b5cf6&style=flat-square)](#star-history)
@@ -29,7 +29,7 @@
 
 ## Install
 
-Needs Hermes Agent and Hermes Desktop 1.0.8 or newer. No API keys, no extra dependencies.
+Needs Hermes Agent and Hermes Desktop 1.1.0 or newer. No API keys, no extra dependencies.
 
 ```sh
 hermes plugins install kanban-graph --enable

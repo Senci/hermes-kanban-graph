@@ -4,6 +4,7 @@ python3 -m unittest discover -s tests -v"""
 from __future__ import annotations
 
 import importlib.util
+import os
 import sqlite3
 import sys
 import tempfile
@@ -41,9 +42,8 @@ TASKS = [("a", "todo"), ("b", "running"), ("c", "done"), ("d", "blocked"), ("e",
 LINKS = [("a", "b"), ("b", "c"), ("a", "c"), ("c", "e")]
 
 
-def make_board(tmp: Path, slug: str = "demo"):
-    db = tmp / slug / "kanban.db"
-    db.parent.mkdir(parents=True)
+def make_board_db(db: Path, slug: str = "demo"):
+    db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(db)
     con.executescript(SCHEMA)
     for i, (tid, status) in enumerate(TASKS):
@@ -55,6 +55,19 @@ def make_board(tmp: Path, slug: str = "demo"):
     con.commit()
     con.close()
     return gm.Board(slug=slug, name="Demo", db=db)
+
+
+def make_empty_board_db(db: Path, slug: str = "empty"):
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(db)
+    con.executescript(SCHEMA)
+    con.commit()
+    con.close()
+    return gm.Board(slug=slug, name="Empty", db=db)
+
+
+def make_board(tmp: Path, slug: str = "demo"):
+    return make_board_db(tmp / slug / "kanban.db", slug)
 
 
 class GraphModelTest(unittest.TestCase):
@@ -151,14 +164,61 @@ class GraphModelTest(unittest.TestCase):
         self.assertIsNone(gm.live_worker(self.tmp, "default", "Task A", 1000))
 
 
+class BoardResolutionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.default_db = self.root / "kanban.db"
+        self.demo_db = self.root / "demo.db"
+        self.pin = self.root / "pinned.db"
+        for db in (self.default_db, self.demo_db, self.pin):
+            make_board_db(db)
+        self.entries = [
+            {"slug": "default", "name": "Default", "db_path": str(self.default_db)},
+            {"slug": "demo", "name": "Demo", "db_path": str(self.demo_db)},
+            {"slug": "missing", "name": "Missing", "db_path": str(self.root / "missing.db")},
+        ]
+
+    def resolve(self, **kw):
+        return {b.slug: b.db for b in gm.resolve_boards(self.entries, **kw)}
+
+    def test_boards_without_a_database_are_dropped(self) -> None:
+        self.assertEqual(self.resolve(), {"default": self.default_db, "demo": self.demo_db})
+
+    def test_pin_replaces_only_the_active_board(self) -> None:
+        self.assertEqual(self.resolve(pin=self.pin), {"default": self.pin, "demo": self.demo_db})
+        self.assertEqual(self.resolve(active="demo", pin=self.pin), {"default": self.default_db, "demo": self.pin})
+
+    def test_pin_of_an_unlisted_board_is_still_shown(self) -> None:
+        boards = self.resolve(active="archived", pin=self.pin)
+        self.assertEqual(boards, {"default": self.default_db, "demo": self.demo_db, "archived": self.pin})
+
+    def test_missing_pin_is_noticed_beside_other_boards(self) -> None:
+        nope = self.root / "nope.db"
+        boards = gm.resolve_boards(self.entries, pin=nope)
+        self.assertEqual([b.slug for b in boards], ["demo"])
+        self.assertIn("HERMES_KANBAN_DB", gm.board_notice(boards, nope))
+        self.assertNotIn(str(self.root), gm.board_notice(boards, nope))
+
+    def test_notice_only_without_boards_or_pin(self) -> None:
+        self.assertIsNone(gm.board_notice(gm.resolve_boards(self.entries)))
+        self.assertIn("No kanban boards", gm.board_notice([]))
+
+
 class GraphRoutesTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.board = make_board(self.tmp)
+        self.enterContext(patch.dict(os.environ, {"HERMES_KANBAN_DB": ""}))
         # Only stub hosting/import seams so the CI suite stays stdlib-only.
+        class HTTPError(Exception):
+            def __init__(self, status_code=500, detail=""):
+                super().__init__(detail)
+                self.status_code = status_code
+                self.detail = detail
+
         fastapi = ModuleType("fastapi")
         fastapi.APIRouter = lambda: SimpleNamespace(get=lambda path: lambda fn: fn)
-        fastapi.HTTPException = RuntimeError
+        fastapi.HTTPException = HTTPError
         fastapi.Query = lambda default=None, **kw: default
         cli = ModuleType("hermes_cli")
         cli.kanban_db = None
@@ -189,6 +249,59 @@ class GraphRoutesTest(unittest.TestCase):
         graph = self.graph(self.board)
         self.assertEqual([b["slug"] for b in graph["boards"]], ["demo"])
         self.assertEqual(graph["cursors"], {"demo": 0})
+
+    def test_graph_without_boards_returns_notice_not_traceback(self) -> None:
+        graph = self.graph()
+        self.assertEqual(graph["boards"], [])
+        self.assertEqual(graph["tasks"], [])
+        self.assertIn("No kanban boards", graph["notice"])
+        self.assertNotIn(str(self.tmp), graph["notice"])
+
+    def test_boards_route_without_boards_returns_notice(self) -> None:
+        with patch.object(self.api, "_boards", return_value=[]):
+            out = self.api.list_boards(include_archived_boards=False)
+        self.assertEqual(out["boards"], [])
+        self.assertIn("No kanban boards", out["notice"])
+
+    def test_graph_with_empty_database_has_no_tasks_and_no_traceback(self) -> None:
+        empty = make_empty_board_db(self.tmp / "kanban" / "boards" / "empty" / "kanban.db", "empty")
+        graph = self.graph(self.board, empty)
+        self.assertEqual([b["slug"] for b in graph["boards"]], ["demo"])
+        self.assertEqual(len(graph["tasks"]), 4)
+
+    def test_unknown_board_slug_is_404_not_default(self) -> None:
+        with patch.object(self.api, "_boards", return_value=[self.board]):
+            with self.assertRaises(self.api.HTTPException) as cm:
+                self.api.get_graph(board=["nope"], focus=[], hide=[], include_archived=False,
+                                   include_archived_boards=False)
+        self.assertEqual(cm.exception.status_code, 404)
+        self.assertIn("unknown board", cm.exception.detail)
+
+    def test_empty_board_slug_is_400_not_all_boards(self) -> None:
+        for value in ([""], [","], ["  "]):
+            with patch.object(self.api, "_boards", return_value=[self.board]):
+                with self.assertRaises(self.api.HTTPException) as cm:
+                    self.api.get_graph(board=value, focus=[], hide=[], include_archived=False,
+                                       include_archived_boards=False)
+            self.assertEqual(cm.exception.status_code, 400)
+            self.assertIn("must not be empty", cm.exception.detail)
+
+    def test_the_pin_goes_to_the_board_hermes_calls_active(self) -> None:
+        pinned = make_board(self.tmp, "pinned").db
+        fake = SimpleNamespace(
+            get_current_board=lambda: "demo",
+            list_boards=lambda include_archived: [{"slug": "demo", "name": "Demo", "db_path": str(self.board.db)}],
+        )
+        with patch.object(self.api, "kanban_db", fake):
+            self.assertEqual([b.db for b in self.api._boards()], [self.board.db])
+            with patch.dict(os.environ, {"HERMES_KANBAN_DB": str(pinned)}):
+                self.assertEqual([(b.slug, b.db) for b in self.api._boards()], [("demo", pinned)])
+
+    def test_a_missing_pin_is_noticed_although_other_boards_have_tasks(self) -> None:
+        with patch.dict(os.environ, {"HERMES_KANBAN_DB": str(self.tmp / "nope.db")}):
+            graph = self.graph(self.board)
+        self.assertEqual(len(graph["tasks"]), 4)
+        self.assertIn("HERMES_KANBAN_DB", graph["notice"])
 
 
 if __name__ == "__main__":

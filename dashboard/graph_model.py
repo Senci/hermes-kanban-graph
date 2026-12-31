@@ -16,6 +16,7 @@ ACT_CHARS = 180
 MAX_ACTS = 25
 # Workers name their session after the task; the window only disambiguates retries of one title.
 SESSION_WINDOW = (-10, 300)
+DEFAULT_BOARD = "default"
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,27 @@ class Board:
     slug: str
     name: str
     db: Path
+
+
+def resolve_boards(entries: list[dict], *, active: str = DEFAULT_BOARD, pin: Path | None = None) -> list[Board]:
+    """Turn board metadata (``kanban_db.list_boards``) into readable boards.
+
+    ``pin`` is the database of HERMES_KANBAN_DB and replaces that of the ``active`` board, as in
+    ``hermes kanban``. Boards whose database does not exist are dropped, never mapped to another one.
+    """
+    dbs = {str(m["slug"]): (str(m.get("name") or m["slug"]), Path(m["db_path"])) for m in entries}
+    if pin is not None:
+        dbs[active] = (dbs[active][0] if active in dbs else active, pin)
+    return [Board(slug=slug, name=name, db=db) for slug, (name, db) in dbs.items() if db.exists()]
+
+
+def board_notice(boards: list[Board], pin: Path | None = None) -> str | None:
+    """Hint for a missing pinned database or no boards at all. Names no path: the page shows it."""
+    if pin is not None and not pin.exists():
+        return "The database that HERMES_KANBAN_DB points to does not exist, so its board is missing here."
+    if boards:
+        return None
+    return "No kanban boards found. If they live elsewhere, set HERMES_KANBAN_HOME or HERMES_KANBAN_DB."
 
 
 def ro_connect(db: Path) -> sqlite3.Connection:

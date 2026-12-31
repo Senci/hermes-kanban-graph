@@ -30,7 +30,7 @@ with the same layout code.
    "Open kanban graph", or a deep link. Only the deep link carries a task:
 
    ```
-   hermes://open/kanban-graph?task=<board>/<task-id>&mode=<running|open|all>&board=<slug>&arrange=<flow|down|status|grid>
+   hermes://open/kanban-graph?task=<board>/<task-id>&mode=<running|open|all>&board=<slug>&arrange=<flow|down|status|grid|lanes-assignee|lanes-status>
    ```
 
    `task` is the node key `board/id`, not the id alone. Every param is optional; an omitted one

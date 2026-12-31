@@ -14,12 +14,18 @@ backend's normal session auth; the desktop page calls it through the SDK's `ctx.
 ```
 
 `cursor` is the board's latest `task_events.id`, or `0` if no event is available or the cursor can't be read.
+`notice` is present in two cases: no board database exists, or `HERMES_KANBAN_DB` points to a missing file. In the
+second case the other boards are still listed. It never contains a path.
+
+Boards come from Hermes' own `hermes kanban` code: the home is `HERMES_KANBAN_HOME` or the Hermes root, shared by all
+profiles, and `HERMES_KANBAN_DB` replaces the database of the active board only. Boards without a database file are
+skipped, never mapped to another board's database.
 
 ## `GET /graph`
 
 | Query | Type | Default | Meaning |
 |---|---|---|---|
-| `board` | string, repeatable | all boards | Board slugs to include; an unknown slug returns 404 |
+| `board` | string, repeatable | all boards | Board slugs to include; an unknown slug returns 404, an empty slug 400 |
 | `hide` | string, repeatable or comma list | none | Drop tasks in these statuses |
 | `focus` | string, repeatable or comma list | none | Keep tasks in these statuses plus their full lineage |
 | `include_archived` | bool | `false` | Include archived tasks |
@@ -43,6 +49,7 @@ Response, abbreviated:
 
 If a board's graph data cannot be read after one retry, `/graph` omits its graph data and still
 returns the other boards. The `cursors` map uses the same fallback as `/boards`.
+The response carries the same `notice` as `/boards`. Without any board database the graph is empty.
 
 Task fields:
 

@@ -7,7 +7,7 @@ repository carries the `hermes-` prefix, like the other community plugins.
 ```
 hermes-kanban-graph/
   plugin.yaml              agent manifest (name, version, requires_hermes, capabilities)
-  __init__.py              register(ctx): registers the bundled skill, nothing else
+  __init__.py              hermes_sdk entry: declares the bundled skill, nothing else
   dashboard/
     manifest.json          backend manifest: label, icon, hidden tab, api module
     plugin_api.py          FastAPI router: /boards, /graph, /events
@@ -35,7 +35,7 @@ validate` confirms the plugin registers none. The only registration is the skill
 
 | Field | Value |
 |---|---|
-| `requires_hermes` | `>=1.0.8` |
+| `requires_hermes` | `>=1.1.0` |
 | `provides_tools`, `provides_hooks`, `requires_env` | `[]` |
 
 ## Where things land after install
